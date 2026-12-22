@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "mantle-atlas": {
+      "commit": "a06346906713baa108d352b08a9233f33fd132c2",
+      "computedHash": "ba701f6ec094a35f10609dc2be342b96a491e3d93a2e5eea357e4db696775fde",
+      "skillPath": "mantle/skills/mantle-atlas/SKILL.md",
+      "source": "AkshitTiwarii/mantle",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
