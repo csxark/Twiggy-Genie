@@ -1,11 +1,11 @@
 import math
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import settings
-from app.models import Cart, CartItem, Dish, Order, OrderItem, OrderStatusEvent, Restaurant, User, UserProfile, utcnow
+from app.models import Cart, CartItem, Dish, Order, OrderConfirmation, OrderItem, OrderStatusEvent, Restaurant, User, UserProfile, utcnow
 from app.repositories.commerce import find_cart
 from app.repositories.users import find_profile
 
@@ -93,6 +93,14 @@ def cart_summary(db: Session, user: User) -> dict:
     return {"id": cart.id, "restaurant": ({"id": restaurant.id, "name": restaurant.name, "is_open": restaurant.is_open} if restaurant else None), "items": rows, "item_subtotal": subtotal, "delivery_fee": fee, "total": subtotal + fee, "eta": eta}
 
 
+def invalidate_confirmations_for_cart(db: Session, user_id: int, cart_id: int) -> None:
+    db.execute(
+        update(OrderConfirmation)
+        .where(OrderConfirmation.user_id == user_id, OrderConfirmation.cart_id == cart_id, OrderConfirmation.consumed_at.is_(None), OrderConfirmation.invalidated_at.is_(None))
+        .values(invalidated_at=utcnow())
+    )
+
+
 def add_cart_item(db: Session, user: User, dish_id: str, quantity: int) -> dict:
     dish = db.scalar(select(Dish).where(Dish.id == dish_id).options(joinedload(Dish.restaurant)))
     if dish is None:
@@ -112,6 +120,7 @@ def add_cart_item(db: Session, user: User, dish_id: str, quantity: int) -> dict:
         item.quantity += quantity
     else:
         cart.items.append(CartItem(dish_id=dish.id, quantity=quantity, dish=dish))
+    invalidate_confirmations_for_cart(db, user.id, cart.id)
     db.flush()
     return cart_summary(db, user)
 
@@ -135,4 +144,4 @@ def advance_order(db: Session, order: Order) -> Order:
 
 
 def serialize_order(order: Order) -> dict:
-    return {"id": order.id, "status": order.status, "restaurant_id": order.restaurant_id, "item_subtotal": order.item_subtotal, "delivery_fee": order.delivery_fee, "total": order.total, "created_at": order.created_at, "items": [{"dish_id": i.dish_id, "name": i.dish_name, "unit_price": i.unit_price, "quantity": i.quantity, "subtotal": i.subtotal} for i in order.items], "events": [{"status": e.status, "created_at": e.created_at} for e in order.events]}
+    return {"id": order.id, "status": order.status, "restaurant_id": order.restaurant_id, "item_subtotal": order.item_subtotal, "delivery_fee": order.delivery_fee, "total": order.total, "delivery_address": order.delivery_address, "special_instructions": order.special_instructions, "eta_minutes": order.eta_minutes, "prep_minutes": order.prep_minutes, "travel_minutes": order.travel_minutes, "created_at": order.created_at, "items": [{"dish_id": i.dish_id, "name": i.dish_name, "unit_price": i.unit_price, "quantity": i.quantity, "subtotal": i.subtotal} for i in order.items], "events": [{"status": e.status, "created_at": e.created_at} for e in order.events]}

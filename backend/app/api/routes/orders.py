@@ -5,7 +5,9 @@ from app.api.deps import current_user
 from app.db.session import get_db
 from app.models import Cart, Order, OrderItem, OrderStatusEvent, User
 from app.repositories.commerce import find_cart, find_order_for_user, list_orders_for_user
-from app.services.commerce import CommerceError, advance_order, cart_summary, profile_for, serialize_order, validate_allergens, validate_diet
+from app.schemas import OrderCreateIn
+from app.services.commerce import advance_order, cart_summary, serialize_order
+from app.services.confirmation import ConfirmationError, place_confirmed_order
 
 router = APIRouter(tags=["orders"])
 
@@ -16,30 +18,15 @@ def preview_order(user: User = Depends(current_user), db: Session = Depends(get_
 
 
 @router.post("/orders", status_code=201)
-def place_order(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    cart = find_cart(db, user.id, with_items=True)
-    if cart is None or not cart.items:
-        raise HTTPException(400, detail={"code": "EMPTY_CART", "message": "Add an item before placing an order."})
-    summary = cart_summary(db, user)
-    restaurant = cart.items[0].dish.restaurant
-    if not restaurant.is_open:
-        raise HTTPException(409, detail={"code": "RESTAURANT_CLOSED", "message": "Restaurant is closed."})
-    profile = profile_for(db, user)
+def place_order(payload: OrderCreateIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     try:
-        for row in cart.items:
-            validate_diet(profile, row.dish)
-            validate_allergens(profile, row.dish)
-    except CommerceError as exc:
+        order, _eta = place_confirmed_order(db, user, payload.confirmation_id, explicit_user_approval=False, additional_high_value_approval=False)
+        db.commit()
+        db.refresh(order)
+        return serialize_order(order)
+    except ConfirmationError as exc:
+        db.rollback()
         raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message, "details": exc.details}) from None
-    order = Order(user_id=user.id, restaurant_id=restaurant.id, status="PLACED", item_subtotal=summary["item_subtotal"], delivery_fee=summary["delivery_fee"], total=summary["total"])
-    for row in cart.items:
-        order.items.append(OrderItem(dish_id=row.dish_id, dish_name=row.dish.name, unit_price=row.dish.price, quantity=row.quantity, subtotal=row.dish.price * row.quantity))
-    order.events.append(OrderStatusEvent(status="PLACED", details="Order placed"))
-    db.add(order)
-    cart.items.clear()
-    db.commit()
-    db.refresh(order)
-    return serialize_order(order)
 
 
 @router.get("/orders")

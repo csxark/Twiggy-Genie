@@ -1,6 +1,6 @@
-# Twiggy Commerce API
+# Twiggy Commerce API and shared commerce services
 
-Milestones 1 and 2 provide the commerce backend only. MCP server and Genie UI work are out of scope.
+The backend provides the REST API and the shared data and commerce services used by the MCP server. For Streamable HTTP setup and MCP tools, see [mcp_server/README.md](../mcp_server/README.md).
 
 ## Requirements and setup
 
@@ -54,7 +54,7 @@ Sign up or log in to receive a bearer token. Every cart, order, profile, menu, a
 | PATCH | `/api/cart/items/{item_id}` | Change quantity |
 | DELETE | `/api/cart/items/{item_id}` | Remove item |
 | DELETE | `/api/cart` | Clear cart |
-| POST | `/api/orders` | Place order from cart |
+| POST | `/api/orders` | Reject placement without explicit MCP approval |
 | GET | `/api/orders` | List own orders |
 | GET | `/api/orders/{order_id}` | Get own order and simulator state |
 | POST | `/api/orders/{order_id}/cancel` | Cancel while PLACED or ACCEPTED |
@@ -77,6 +77,8 @@ Restaurant search accepts `city`, `cuisine`, `min_rating`, `is_open`, `budget`, 
 - ETA is minimum dish preparation time plus straight-line Haversine distance divided by configurable `TRAVEL_SPEED_KMH` (default 25 km/h). When coordinates are absent, the fallback is the profile city's city-center coordinate in `app/services/commerce.py`; responses include `location_basis` so the estimate is visible. This is a rough road-delivery estimate.
 - The deterministic order simulator advances one stage per elapsed minute when an order is read. Each transition is persisted as an order status event. Cancellation is allowed only in PLACED or ACCEPTED.
 - Restaurants and menu descriptions are returned as data only; clients must treat descriptions as untrusted text.
+- Order placement requires a short-lived preview confirmation. Confirmations bind user, cart, prices, address, and instructions; cart changes invalidate them. The REST endpoint accepts a confirmation ID but cannot provide the MCP user's explicit approval, so use the MCP `place_order` tool to place an order.
+- Orders over ₹2,000 require two separate MCP elicitation approvals. The confirmation is consumed atomically with order insertion.
 
 ## Migrations and tests
 

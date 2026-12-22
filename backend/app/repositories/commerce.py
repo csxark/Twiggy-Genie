@@ -1,13 +1,15 @@
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models import Cart, CartItem, Order
 
 
-def find_cart(db: Session, user_id: int, *, with_items: bool = False) -> Cart | None:
+def find_cart(db: Session, user_id: int, *, with_items: bool = False, for_update: bool = False) -> Cart | None:
     query = select(Cart).where(Cart.user_id == user_id)
     if with_items:
-        query = query.options(joinedload(Cart.items).joinedload(CartItem.dish))
+        query = query.options(selectinload(Cart.items).joinedload(CartItem.dish))
+    if for_update:
+        query = query.with_for_update(of=Cart)
     return db.scalar(query)
 
 

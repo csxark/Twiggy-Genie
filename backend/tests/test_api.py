@@ -33,12 +33,9 @@ def test_restaurant_menu_and_orders_are_user_scoped(client, auth_headers):
     client.patch("/api/users/profile", headers=auth_headers, json={"allergens": []})
     assert client.get("/api/restaurants/R001/menu", headers=auth_headers).json()["dishes"][0]["id"] == "D0001"
     client.post("/api/cart/items", headers=auth_headers, json={"dish_id": "D0001", "quantity": 1})
-    order = client.post("/api/orders", headers=auth_headers)
-    assert order.status_code == 201
-    assert order.json()["items"][0]["name"] == "Rice Bowl"
-    other = client.post("/api/eval/token", json={"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500})
-    other_headers = {"Authorization": f"Bearer {other.json()['token']}"}
-    assert client.get(f"/api/orders/{order.json()['id']}", headers=other_headers).status_code == 404
+    direct_order = client.post("/api/orders", headers=auth_headers, json={"confirmation_id": "x" * 43})
+    assert direct_order.status_code == 404
+    assert direct_order.json()["error"]["code"] == "CONFIRMATION_NOT_FOUND"
 
 
 def test_cart_item_ownership(client, auth_headers):
@@ -90,8 +87,6 @@ def test_restaurant_filters_and_order_cancellation(client, auth_headers):
     assert [item["id"] for item in result.json()["items"]] == ["R001"]
     client.patch("/api/users/profile", headers=auth_headers, json={"allergens": []})
     client.post("/api/cart/items", headers=auth_headers, json={"dish_id": "D0001", "quantity": 1})
-    order = client.post("/api/orders", headers=auth_headers).json()
-    cancelled = client.post(f"/api/orders/{order['id']}/cancel", headers=auth_headers)
-    assert cancelled.status_code == 200
-    assert cancelled.json()["status"] == "CANCELLED"
-    assert client.get(f"/api/orders/{order['id']}", headers=auth_headers).json()["status"] == "CANCELLED"
+    direct_order = client.post("/api/orders", headers=auth_headers, json={"confirmation_id": "x" * 43})
+    assert direct_order.status_code == 404
+    assert direct_order.json()["error"]["code"] == "CONFIRMATION_NOT_FOUND"

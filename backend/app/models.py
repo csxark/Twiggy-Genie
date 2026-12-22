@@ -16,6 +16,7 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(256))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     profile: Mapped["UserProfile"] = relationship(back_populates="user", cascade="all, delete-orphan", uselist=False)
     cart: Mapped["Cart"] = relationship(back_populates="user", cascade="all, delete-orphan", uselist=False)
@@ -98,10 +99,34 @@ class Order(Base):
     item_subtotal: Mapped[Decimal] = mapped_column(Numeric(10, 2))
     delivery_fee: Mapped[Decimal] = mapped_column(Numeric(10, 2))
     total: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    delivery_address: Mapped[str | None] = mapped_column(Text)
+    special_instructions: Mapped[str | None] = mapped_column(Text)
+    eta_minutes: Mapped[int | None] = mapped_column(Integer)
+    prep_minutes: Mapped[int | None] = mapped_column(Integer)
+    travel_minutes: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     user: Mapped[User] = relationship(back_populates="orders")
     items: Mapped[list["OrderItem"]] = relationship(back_populates="order", cascade="all, delete-orphan")
     events: Mapped[list["OrderStatusEvent"]] = relationship(back_populates="order", cascade="all, delete-orphan")
+
+
+class OrderConfirmation(Base):
+    __tablename__ = "order_confirmations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    cart_id: Mapped[int] = mapped_column(ForeignKey("carts.id", ondelete="CASCADE"), index=True)
+    snapshot_hash: Mapped[str] = mapped_column(String(64))
+    total: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    delivery_address: Mapped[str] = mapped_column(Text)
+    special_instructions: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    high_value_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    invalidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("token_hash", name="uq_order_confirmations_token_hash"),)
 
 
 class OrderItem(Base):
@@ -129,9 +154,8 @@ class OrderStatusEvent(Base):
 class IntentSample(Base):
     __tablename__ = "intent_samples"
     id: Mapped[int] = mapped_column(primary_key=True)
-    source_id: Mapped[str | None] = mapped_column(String(80))
+    source_id: Mapped[str | None] = mapped_column(String(80), unique=True)
     payload: Mapped[dict] = mapped_column(JSON)
-    __table_args__ = (UniqueConstraint("source_id", name="uq_intent_samples_source_id"),)
 
 
 Index("ix_restaurants_city_rating", Restaurant.city, Restaurant.rating)

@@ -9,7 +9,11 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./twiggy.db"
     jwt_secret: str = "development-secret-change-before-deploying-32-chars"
     jwt_algorithm: str = "HS256"
+    jwt_issuer: str | None = None
+    jwt_audience: str | None = None
     access_token_minutes: int = 1440
+    mcp_public_url: str = "http://127.0.0.1:8001/mcp"
+    confirmation_ttl_minutes: int = 10
     travel_speed_kmh: float = 25.0
     delivery_fee: str = "0.00"
     eval_email_domain: str = "eval.twiggy.local"

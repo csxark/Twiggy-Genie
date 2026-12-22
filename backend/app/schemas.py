@@ -130,4 +130,4 @@ class MenuOut(BaseModel):
 
 
 class OrderCreateIn(BaseModel):
-    pass
+    confirmation_id: str = Field(min_length=32, max_length=128)

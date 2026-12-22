@@ -126,7 +126,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer(), primary_key=True),
         sa.Column("source_id", sa.String(80)),
         sa.Column("payload", sa.JSON(), nullable=False),
-        sa.UniqueConstraint("source_id", name="uq_intent_samples_source_id"),
+        sa.UniqueConstraint("source_id"),
     )
 
 

@@ -19,6 +19,6 @@ def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bear
     except (jwt.PyJWTError, ValueError, KeyError):
         raise HTTPException(401, detail={"code": "INVALID_TOKEN", "message": "Bearer token is invalid or expired."}, headers={"WWW-Authenticate": "Bearer"}) from None
     user = find_user(db, user_id)
-    if user is None:
+    if user is None or not user.is_active:
         raise HTTPException(401, detail={"code": "INVALID_TOKEN", "message": "Bearer token user no longer exists."})
     return user

@@ -2,9 +2,12 @@
 
 ```mermaid
 flowchart TD
-  Client[Commerce API client] --> Routes[FastAPI routes]
+  REST[Commerce API client] --> Routes[FastAPI routes]
+  MCP[MCP client] --> HTTP[Streamable HTTP MCP server]
   Routes --> Auth[JWT and current-user dependency]
+  HTTP --> ToolAuth[Per-tool Twiggy JWT verification]
   Routes --> Services[Business services]
+  HTTP --> Services
   Services --> Repositories[SQLAlchemy session and queries]
   Repositories --> DB[(PostgreSQL)]
   Seed[Dataset validation and seed script] --> DB
@@ -41,4 +44,4 @@ erDiagram
   ORDER ||--o{ ORDER_STATUS_EVENT : records
 ```
 
-`OrderConfirmation` is intentionally reserved for the future MCP confirmation flow and is not created in these milestones.
+`OrderConfirmation` stores a hashed one-use token, order snapshot digest, expiry, approval timestamps, and consumption/invalidation state. Placement consumes the row and inserts order snapshots in one database transaction. The REST order endpoint cannot provide explicit MCP approval and therefore cannot place orders.

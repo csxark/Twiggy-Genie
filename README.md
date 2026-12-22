@@ -1,5 +1,5 @@
 # Twiggy Genie
 
-Order food from an AI assistant over MCP. The current repository milestone implements the commerce backend foundation.
+Order food from an AI assistant over MCP. The repository contains the Twiggy commerce API and a separate Streamable HTTP MCP server.
 
-See [backend/README.md](backend/README.md) for setup, API endpoints, dataset ingestion, and tests. See [backend/ARCHITECTURE.md](backend/ARCHITECTURE.md) for the service and data model diagrams.
+See [backend/README.md](backend/README.md) for API setup, dataset ingestion, and backend tests. See [mcp_server/README.md](mcp_server/README.md) for MCP setup, client connection, tools, and protocol tests. The backend and MCP server share the same database and commerce services.
