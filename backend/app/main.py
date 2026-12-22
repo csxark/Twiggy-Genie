@@ -3,7 +3,7 @@ from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.encoders import jsonable_encoder
 
-from app.api.routes import auth, cart, orders, restaurants
+from app.api.routes import auth, cart, genie, orders, restaurants
 from app.services.commerce import CommerceError
 
 app = FastAPI(title="Twiggy Commerce API", version="0.1.0")
@@ -33,5 +33,5 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-for route in (auth.router, restaurants.router, cart.router, orders.router):
+for route in (auth.router, restaurants.router, cart.router, orders.router, genie.router):
     app.include_router(route, prefix="/api")

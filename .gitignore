@@ -154,6 +154,10 @@ activemq-data/
 .env
 .envrc
 .venv
+.venv*/
+node_modules/
+dist/
+*.tsbuildinfo
 env/
 venv/
 ENV/

@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from decimal import Decimal
+from uuid import uuid4
 
 from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -127,6 +128,24 @@ class OrderConfirmation(Base):
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     invalidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (UniqueConstraint("token_hash", name="uq_order_confirmations_token_hash"),)
+
+
+class GenieConversation(Base):
+    __tablename__ = "genie_conversations"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(160), default="New conversation")
+    messages: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    tool_calls: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    ordering_context: Mapped[dict] = mapped_column(JSON, default=dict)
+    pending_confirmation: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    gemini_interaction_id: Mapped[str | None] = mapped_column(String(160))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, index=True)
+    user: Mapped[User] = relationship()
+
+
+Index("ix_genie_conversations_user_updated", GenieConversation.user_id, GenieConversation.updated_at)
 
 
 class OrderItem(Base):
