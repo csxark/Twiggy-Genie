@@ -150,6 +150,17 @@ class GenieConversation(Base):
 Index("ix_genie_conversations_user_updated", GenieConversation.user_id, GenieConversation.updated_at)
 
 
+class CartMutationIdempotency(Base):
+    __tablename__ = "cart_mutation_idempotency"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    request_key: Mapped[str] = mapped_column(String(128), index=True)
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    response_json: Mapped[list | dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (UniqueConstraint("user_id", "request_key", name="uq_cart_mutation_user_key"),)
+
+
 class OrderItem(Base):
     __tablename__ = "order_items"
     id: Mapped[int] = mapped_column(primary_key=True)

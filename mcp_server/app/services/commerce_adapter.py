@@ -1,5 +1,6 @@
 """MCP-facing adapters over the shared Twiggy commerce models and services."""
 from decimal import Decimal
+import re
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -62,6 +63,14 @@ def search_restaurants(
         query = query.where(func.lower(Restaurant.name).like(term) | func.lower(Restaurant.cuisine).like(term))
     restaurants = db.scalars(query.order_by(Restaurant.id)).all()
     matches: list[RestaurantMatch] = []
+    normalized_query = (search_query or "").casefold()
+    spicy_only = "spicy" in normalized_query
+    generic_terms = {"spicy", "food", "meal", "meals", "dish", "dishes", "find", "show", "under", "without", "peanuts", "vegetarian", "veg", "jain"}
+    meaningful_terms = [
+        word for word in re.findall(r"[a-z0-9]+", normalized_query)
+        if word not in generic_terms
+    ]
+    meaningful_query = " ".join(meaningful_terms).strip()
     for restaurant in restaurants:
         dishes = db.scalars(select(Dish).where(Dish.restaurant_id == restaurant.id).order_by(Dish.rating.desc(), Dish.id)).all()
         eligible = [
@@ -69,7 +78,8 @@ def search_restaurants(
             if _safe_for_profile(profile, dish)
             and (not vegetarian_only or dish.veg_type.casefold() in {"veg", "vegetarian"})
             and (effective_budget is None or dish.price <= effective_budget)
-            and (not search_query or search_query.casefold() in dish.name.casefold() or search_query.casefold() in restaurant.name.casefold() or search_query.casefold() in restaurant.cuisine.casefold())
+            and (not spicy_only or dish.spice_level >= 4)
+            and (not meaningful_query or meaningful_query in dish.name.casefold() or meaningful_query in restaurant.name.casefold() or meaningful_query in restaurant.cuisine.casefold())
         ]
         if not eligible:
             continue

@@ -78,4 +78,26 @@ describe('App request lifecycle', () => {
     expect(scroll.scrollTop).toBe(900)
     expect(screen.queryByRole('button', { name: /jump to latest/i })).not.toBeInTheDocument()
   })
+
+  it('renders My Orders as a dedicated route instead of a blocking dialog', async () => {
+    window.history.replaceState({}, '', '/app/orders')
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const path = String(input)
+      if (path.endsWith('/api/genie/auth/me')) {
+        return Promise.resolve(new Response(JSON.stringify({ user_id: 1, email: 'test@example.com', name: 'Test', city: 'Delhi', diet: 'jain', allergens: ['peanut'], default_budget: 500 }), { status: 200 }))
+      }
+      if (path.endsWith('/api/genie/conversations')) {
+        return Promise.resolve(new Response(JSON.stringify({ conversations: [{ id: 'c1', title: 'Food plan', messages: [], tool_calls: [] }], cart: { items: [], item_subtotal: 0, delivery_fee: 0, total: 0 } }), { status: 200 }))
+      }
+      if (path.endsWith('/api/genie/orders')) {
+        return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }))
+      }
+      throw new Error(`Unexpected request: ${path}`)
+    }))
+
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'My orders' })).toBeInTheDocument()
+    expect(await screen.findByText('No orders yet')).toBeInTheDocument()
+    expect(document.querySelector('dialog')).not.toBeInTheDocument()
+  })
 })

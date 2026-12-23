@@ -8,7 +8,6 @@ const money = (value: number | string | undefined) => `₹${Number(value ?? 0).t
 const statusText = (status: string) => status.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, (char) => char.toUpperCase())
 
 export default function OrdersDialog({ open, onClose, initialOrderId }: { open: boolean; onClose: () => void; initialOrderId?: number }) {
-  const dialog = useRef<HTMLDialogElement>(null)
   const selectedIdRef = useRef<number | undefined>(undefined)
   const [orders, setOrders] = useState<Order[]>([])
   const [selected, setSelected] = useState<OrderDetail | null>(null)
@@ -33,11 +32,8 @@ export default function OrdersDialog({ open, onClose, initialOrderId }: { open: 
     finally { setBusy(false) }
   }, [initialOrderId, loadOrder])
   useEffect(() => {
-    const node = dialog.current
-    if (open && node && !node.open) node.showModal()
-    if (!open && node?.open) node.close()
     const timer = open ? window.setTimeout(() => { void loadOrders() }, 0) : undefined
-    return () => { if (timer !== undefined) window.clearTimeout(timer); if (node?.open) node.close() }
+    return () => { if (timer !== undefined) window.clearTimeout(timer) }
   }, [open, loadOrders])
 
   async function cancelOrder() {
@@ -57,8 +53,8 @@ export default function OrdersDialog({ open, onClose, initialOrderId }: { open: 
   const events = selected?.events ?? selected?.status_history ?? []
   const canCancel = selected?.status === 'PLACED' || selected?.status === 'ACCEPTED'
   return <>
-    <dialog ref={dialog} className="orders-dialog" aria-labelledby="orders-title" onCancel={(event) => { event.preventDefault(); onClose() }}>
-      <header className="orders-dialog-header"><div>{selected && <button className="icon-button" aria-label="Back to orders" onClick={() => { selectedIdRef.current = undefined; setSelected(null) }}><ArrowLeft size={17} /></button>}<div><span className="side-label">YOUR ORDER HISTORY</span><h2 id="orders-title">{selected ? `Order #${orderId}` : 'My orders'}</h2></div></div><button className="icon-button" aria-label="Close orders" onClick={onClose}><X size={18} /></button></header>
+    <section className="orders-page" aria-labelledby="orders-title">
+      <header className="orders-dialog-header"><div><button className="icon-button" aria-label="Back to chat" onClick={onClose}><ArrowLeft size={17} /></button><div><span className="side-label">YOUR ORDER HISTORY</span><h2 id="orders-title">{selected ? `Order #${orderId}` : 'My orders'}</h2></div></div>{selected && <button className="secondary-button" onClick={() => { selectedIdRef.current = undefined; setSelected(null) }}>All orders</button>}</header>
       {error && <p className="orders-error" role="alert">{error}<button onClick={() => void loadOrders()}>Retry</button></p>}
       {busy && !orders.length && <div className="orders-loading"><LoaderCircle className="spin" size={18} /> Loading your orders…</div>}
       {selected ? <div className="order-detail-body">
@@ -73,7 +69,7 @@ export default function OrdersDialog({ open, onClose, initialOrderId }: { open: 
         {orders.length ? orders.map((order) => <button className="order-history-card" key={order.id} onClick={() => void loadOrder(order.id)}><span className="order-history-mark"><PackageCheck size={17} /></span><span className="order-history-copy"><strong>{order.restaurant?.name ?? `Restaurant ${order.restaurant_id}`}</strong><small>Order #{order.id} · {new Date(order.created_at).toLocaleDateString()}</small><em>{statusText(order.status)}</em></span><span className="order-history-total">{money(order.total)}</span></button>) : !busy && !error && <div className="orders-empty"><PackageCheck size={24} /><strong>No orders yet</strong><p>Your confirmed orders will appear here.</p></div>}
       </div>}
       <footer className="orders-dialog-footer"><ShieldCheck size={14} /> Order status is provided by Twiggy’s order service.</footer>
-    </dialog>
+    </section>
     {cancelId !== null && <div className="alert-dialog-scrim"><section className="inline-alert-dialog" role="alertdialog" aria-modal="true" aria-labelledby="cancel-order-title" aria-describedby="cancel-order-copy"><div className="confirm-dialog-icon"><X size={18} /></div><h2 id="cancel-order-title">Cancel this order?</h2><p id="cancel-order-copy">Cancellation depends on the order’s current status and restaurant handling. The order service will confirm whether it can be cancelled.</p><div className="confirm-dialog-actions"><button className="secondary-button" disabled={busy} onClick={() => setCancelId(null)}>Keep order</button><button className="danger-button" disabled={busy} onClick={() => void cancelOrder()}>{busy ? 'Cancelling…' : 'Confirm cancellation'}</button></div></section></div>}
   </>
 }

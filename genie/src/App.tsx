@@ -61,7 +61,6 @@ export default function App() {
   const [cartError, setCartError] = useState('')
   const [previewBusy, setPreviewBusy] = useState(false)
   const [checkoutOpen, setCheckoutOpen] = useState(false)
-  const [showOrders, setShowOrders] = useState(false)
   const [trackedOrderId, setTrackedOrderId] = useState<number | undefined>()
   const [orderSuccess, setOrderSuccess] = useState<Order | null>(null)
   const [replacementDish, setReplacementDish] = useState<{ dish: MenuDish; restaurant: string } | null>(null)
@@ -82,13 +81,13 @@ export default function App() {
   const liveBufferRef = useRef('')
   const liveFlushTimerRef = useRef<number | null>(null)
 
-  const navigate = useCallback((path: '/' | '/app') => {
+  const navigate = useCallback((path: '/' | '/app' | '/app/orders') => {
     if (window.location.pathname !== path) window.history.pushState({}, '', path)
     setRoute(path)
   }, [])
   const openPreferences = useCallback(() => setShowPreferences(true), [])
   const closeCart = useCallback(() => setCartOpen(false), [])
-  const openOrders = useCallback(() => { setTrackedOrderId(undefined); setShowOrders(true); setMobileNavOpen(false) }, [])
+  const openOrders = useCallback(() => { setTrackedOrderId(undefined); setMobileNavOpen(false); navigate('/app/orders') }, [navigate])
   const syncCart = useCallback((updated: Cart) => {
     setCart(updated)
     setConversation((current) => current?.pending_order ? { ...current, pending_order: null } : current)
@@ -101,7 +100,7 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (route !== '/app' && streamActiveRef.current) {
+    if (route !== '/app' && route !== '/app/orders' && streamActiveRef.current) {
       streamControllerRef.current?.abort(new DOMException('The chat view was closed.', 'AbortError'))
     }
   }, [route])
@@ -117,7 +116,7 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (route !== '/app') return
+    if (route !== '/app' && route !== '/app/orders') return
     const controller = new AbortController()
     void (async () => {
       try {
@@ -189,7 +188,8 @@ export default function App() {
   const addDishToCart = useCallback(async (dish: MenuDish, restaurantName: string) => {
     setCartBusy(true); setCartError('')
     try {
-      const updated = await apiJson<Cart>('/api/genie/cart/items', { method: 'POST', body: JSON.stringify({ dish_id: dish.id, quantity: 1 }) })
+      const requestKey = crypto.randomUUID()
+      const updated = await apiJson<Cart>('/api/genie/cart/items', { method: 'POST', headers: { 'Idempotency-Key': requestKey }, body: JSON.stringify({ dish_id: dish.id, quantity: 1 }) })
       syncCart(updated)
     } catch (reason) {
       if (reason instanceof ApiRequestError && reason.code === 'MIXED_RESTAURANTS') setReplacementDish({ dish, restaurant: restaurantName })
@@ -224,7 +224,7 @@ export default function App() {
     setCartBusy(true); setCartError('')
     try {
       await apiJson('/api/genie/cart', { method: 'DELETE' })
-      const updated = await apiJson<Cart>('/api/genie/cart/items', { method: 'POST', body: JSON.stringify({ dish_id: pending.dish.id, quantity: 1 }) })
+      const updated = await apiJson<Cart>('/api/genie/cart/items', { method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify({ dish_id: pending.dish.id, quantity: 1 }) })
       syncCart(updated); setReplacementDish(null)
     } catch (reason) { setCartError(reason instanceof Error ? reason.message : 'Could not replace the cart.') }
     finally { setCartBusy(false) }
@@ -241,7 +241,7 @@ export default function App() {
     finally { setPreviewBusy(false) }
   }, [cart?.items.length, conversation, previewBusy])
 
-  const viewOrder = useCallback((id: number) => { setTrackedOrderId(id); setOrderSuccess(null); setShowOrders(true) }, [])
+  const viewOrder = useCallback((id: number) => { setTrackedOrderId(id); setOrderSuccess(null); navigate('/app/orders') }, [navigate])
   const openCartPreview = useCallback(() => {
     setCartOpen(false)
     if (conversation?.pending_order) setCheckoutOpen(true)
@@ -334,7 +334,7 @@ export default function App() {
     finally { setConfirmBusy(false) }
   }, [confirmBusy, conversation, refreshConversation])
 
-  if (route !== '/app') return <LandingPage onStart={() => navigate('/app')} />
+  if (route === '/') return <LandingPage onStart={() => navigate('/app')} />
 
   if (!sessionResolved) return <main className="auth-shell"><div className="auth-card session-loading"><LoaderCircle className="spin" size={20} /><span>Opening your food finder…</span></div></main>
 
@@ -357,6 +357,13 @@ export default function App() {
     <div className="secure-note"><ShieldCheck size={15} /> Private session, protected with an HTTP-only cookie</div>
   </div></main>
 
+  if (route === '/app/orders') return <main className="app-shell orders-route-shell">
+    <ConversationSidebar profile={profile} conversations={conversations} activeId={conversation?.id} busy={streaming} mobileOpen={mobileNavOpen} onCloseMobile={() => setMobileNavOpen(false)} onNew={() => { setMobileNavOpen(false); void newConversation(); navigate('/app') }} onSelect={(id) => { setMobileNavOpen(false); void selectConversation(id); navigate('/app') }} onOrders={openOrders} onPreferences={openPreferences} onSignOut={signOut} />
+    <section className="orders-route-content">
+      <OrdersDialog open={true} initialOrderId={trackedOrderId} onClose={() => navigate('/app')} />
+    </section>
+  </main>
+
   return <main className="app-shell">
     <ConversationSidebar profile={profile} conversations={conversations} activeId={conversation?.id} busy={streaming} mobileOpen={mobileNavOpen} onCloseMobile={() => setMobileNavOpen(false)} onNew={() => { setMobileNavOpen(false); void newConversation() }} onSelect={(id) => { setMobileNavOpen(false); void selectConversation(id) }} onOrders={openOrders} onPreferences={openPreferences} onSignOut={signOut} />
 
@@ -375,7 +382,6 @@ export default function App() {
     <CartPanel cart={cart} open={cartOpen} busy={cartBusy} error={cartError} previewBusy={previewBusy} pendingReview={Boolean(conversation?.pending_order)} onClose={closeCart} onQuantity={changeCartQuantity} onRemove={removeCartItem} onClear={clearCart} onReviewPending={() => { setCartOpen(false); setCheckoutOpen(true) }} onPreview={openCartPreview} />
     <CheckoutDialog open={checkoutOpen} pending={conversation?.pending_order ?? null} busy={confirmBusy} error={error} onClose={() => setCheckoutOpen(false)} onConfirm={(stage) => void confirmOrder(stage)} />
     {showPreferences && <PreferencesDialog profile={profile} onClose={() => setShowPreferences(false)} onSaved={(saved) => { setProfile(saved); setShowPreferences(false); void apiJson<Cart>('/api/genie/cart').then(setCart).catch(() => undefined) }} />}
-    <OrdersDialog open={showOrders} initialOrderId={trackedOrderId} onClose={() => { setShowOrders(false); setTrackedOrderId(undefined) }} />
     <OrderSuccessDialog order={orderSuccess} onClose={() => setOrderSuccess(null)} onTrack={viewOrder} />
     {replacementDish && <RestaurantReplacementDialog currentRestaurant={cart?.restaurant?.name ?? 'your current restaurant'} nextRestaurant={replacementDish.restaurant} busy={cartBusy} onKeep={() => setReplacementDish(null)} onReplace={() => void replaceCartAndAdd()} />}
   </main>

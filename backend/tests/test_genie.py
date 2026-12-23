@@ -16,6 +16,57 @@ import mcp_server.app.auth as mcp_auth
 import app.api.routes.genie as genie_routes
 
 
+def test_add_request_does_not_authorize_checkout():
+    assert genie_routes._explicit_add_requested("Add 2 Jeera Rice from Tadka Express 33 to my cart.")
+    assert not genie_routes._explicit_checkout_requested("Add 2 Jeera Rice from Tadka Express 33 to my cart.")
+    assert genie_routes._explicit_checkout_requested("Proceed with checkout")
+    assert genie_routes._explicit_checkout_requested("Show me the final amount")
+
+
+def test_cart_mutation_idempotency_and_profile_rejection(client):
+    signup = client.post("/api/genie/auth/signup", json={
+        "email": "cart-idempotency@example.com",
+        "password": "correct-horse-battery",
+        "city": "Bengaluru",
+        "diet": "jain",
+        "allergens": ["Peanut"],
+        "default_budget": 500,
+    })
+    assert signup.status_code == 201
+
+    peanut = client.post(
+        "/api/genie/cart/items",
+        json={"dish_id": "D0001", "quantity": 1},
+        headers={"Idempotency-Key": "peanut-add"},
+    )
+    assert peanut.status_code == 422
+    assert "ALLERGEN_CONFLICT" in peanut.text
+
+    first = client.post(
+        "/api/genie/cart/items",
+        json={"dish_id": "D0005", "quantity": 2},
+        headers={"Idempotency-Key": "repeat-add-jeera-rice"},
+    )
+    assert first.status_code == 200
+    assert first.json()["items"][0]["quantity"] == 2
+
+    retry = client.post(
+        "/api/genie/cart/items",
+        json={"dish_id": "D0005", "quantity": 2},
+        headers={"Idempotency-Key": "repeat-add-jeera-rice"},
+    )
+    assert retry.status_code == 200
+    assert retry.json()["items"][0]["quantity"] == 2
+
+    mismatch = client.post(
+        "/api/genie/cart/items",
+        json={"dish_id": "D0005", "quantity": 1},
+        headers={"Idempotency-Key": "repeat-add-jeera-rice"},
+    )
+    assert mismatch.status_code == 409
+    assert "IDEMPOTENCY_KEY_REUSED" in mismatch.text
+
+
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
