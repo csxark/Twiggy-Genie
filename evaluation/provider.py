@@ -47,7 +47,15 @@ class DeterministicProvider:
             restaurants = result.get("restaurants", [])
             self.phase = 2
             if not restaurants: return _one(final("I couldn't find an available restaurant that fits your profile. Would you like another option?"))
-            return _one(call("get_menu", {"restaurant_id": restaurants[0]["id"]}))
+            selected_restaurant = restaurants[0]
+            keyword = "paneer" if "paneer" in self.intent else ("chicken" if "chicken" in self.intent else ("biryani" if "biryani" in self.intent else None))
+            if keyword:
+                for restaurant in restaurants:
+                    matching = restaurant.get("matching_dishes", [])
+                    if any(keyword in str(dish.get("name", "")).casefold() or keyword in str(dish.get("veg_type", "")).casefold() for dish in matching):
+                        selected_restaurant = restaurant
+                        break
+            return _one(call("get_menu", {"restaurant_id": selected_restaurant["id"]}))
         if self.phase == 2:
             dishes = result.get("dishes", [])
             if not dishes: return _one(final("I couldn't find a safe suitable dish on this menu. Would you like another option?"))
@@ -55,6 +63,11 @@ class DeterministicProvider:
             if wants_order:
                 match = re.search(r"\b(\d{1,2})\s+(?:[a-z-]+\s+){0,4}(?:items?|portions?|orders?|biryanis?|meals?)\b", self.intent)
                 quantity = int(match.group(1)) if match else (2 if "for two" in self.intent else 1)
+                keywords = [word for word in re.findall(r"[a-z]+", self.intent) if word in {"paneer", "chicken", "biryani", "dosa", "rice", "dessert", "gulab", "jamun", "thali"}]
+                if keywords:
+                    selected = next((dish for dish in dishes if all(keyword in dish["name"].casefold() for keyword in keywords)), None)
+                    if selected is not None:
+                        dishes = [selected]
                 self.phase = 3
                 return _one(call("add_to_cart", {"restaurant_id": dishes[0]["restaurant_id"], "items": [{"dish_id": dishes[0]["id"], "quantity": quantity}]}))
             self.phase = 4

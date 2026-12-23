@@ -16,10 +16,11 @@ import { hasRestaurantSearch } from './restaurantResultsData'
 import { consumeSseStream } from './stream'
 import OrdersDialog from './OrdersDialog'
 import OrderSuccessDialog from './OrderSuccessDialog'
+import ToolActivity from './ToolActivity'
 import type { Cart, CartLine, Order, PendingOrder, Profile } from './types'
 
 type ChatMessage = { role: 'assistant' | 'user'; text: string; created_at: string; operation_id?: string; interrupted?: boolean }
-type ToolCall = { id?: string; operation_id?: string; name: string; status: 'success' | 'failed' | 'running'; summary: string; created_at?: string; arguments?: Record<string, unknown>; result?: unknown }
+type ToolCall = { id?: string; operation_id?: string; name: string; status: 'success' | 'failed' | 'running'; summary: string; created_at?: string; started_at?: string; completed_at?: string; duration_ms?: number; arguments?: Record<string, unknown>; result?: unknown }
 type Conversation = { id: string; title: string; messages: ChatMessage[]; tool_calls: ToolCall[]; pending_order?: PendingOrder | null }
 
 const starters = [
@@ -278,7 +279,15 @@ export default function App() {
           liveBufferRef.current = responseText
           if (liveFlushTimerRef.current === null) liveFlushTimerRef.current = window.setTimeout(() => { setLiveText(liveBufferRef.current); liveFlushTimerRef.current = null }, 50)
         } else if (event.event === 'tool') {
-          const trace = { name: String(data.name ?? 'tool'), status: (['running', 'success', 'failed'].includes(String(data.status)) ? String(data.status) : 'failed') as ToolCall['status'], summary: String(data.summary ?? 'Tool update.'), created_at: new Date().toISOString() }
+          const trace = {
+            name: String(data.name ?? 'tool'),
+            status: (['running', 'success', 'failed'].includes(String(data.status)) ? String(data.status) : 'failed') as ToolCall['status'],
+            summary: String(data.summary ?? 'Tool update.'),
+            created_at: new Date().toISOString(),
+            started_at: typeof data.started_at === 'string' ? data.started_at : undefined,
+            completed_at: typeof data.completed_at === 'string' ? data.completed_at : undefined,
+            duration_ms: typeof data.duration_ms === 'number' ? data.duration_ms : undefined,
+          }
           setToolActivity((current) => {
             const previous = [...current]; const index = previous.findIndex((item) => item.name === trace.name && item.status === 'running')
             if (index >= 0) previous[index] = trace; else previous.push(trace)
@@ -326,7 +335,21 @@ export default function App() {
       else {
         setConversation((current) => current ? { ...current, pending_order: null } : current)
         if (result.cart) setCart(result.cart)
-        if (result.order) setOrderSuccess({ id: result.order.order_id, status: result.order.status, total: result.order.total, items: result.order.items, delivery_address: result.order.delivery_address, eta_minutes: result.order.eta_minutes, created_at: result.order.created_at ?? new Date().toISOString(), restaurant: result.order.restaurant ?? conversation.pending_order?.restaurant })
+        if (result.order) setOrderSuccess({
+          id: result.order.order_id,
+          status: result.order.status,
+          total: result.order.total,
+          items: result.order.items,
+          delivery_address: result.order.delivery_address,
+          eta_minutes: result.order.eta_minutes,
+          created_at: result.order.created_at ?? new Date().toISOString(),
+          restaurant: result.order.restaurant ?? conversation.pending_order?.restaurant,
+          events: (result.order as unknown as { status_history?: { status: string; created_at?: string; details?: string | null }[] }).status_history?.map((event) => ({
+            status: event.status,
+            created_at: event.created_at ?? new Date().toISOString(),
+            details: event.details,
+          })) ?? [],
+        })
         setCheckoutOpen(false)
         await refreshConversation(conversation.id)
       }
@@ -396,6 +419,7 @@ const MessageHistory = memo(function MessageHistory({ conversationId, messages, 
       {message.role === 'assistant' && <div className="genie-avatar"><Sparkles size={16} /></div>}
       {message.role === 'assistant' ? <div className="assistant-message-body">
         <div className="message-bubble assistant"><MarkdownMessage>{assistantTextForResults(displayText, related, hasSearch)}</MarkdownMessage>{message.interrupted && <small className="interrupted-note">Response stopped before it finished.</small>}</div>
+        {related.length > 0 && <ToolActivity tools={related} />}
         {related.length > 0 && <RestaurantResults toolCalls={related} onAddDish={onAddDish} />}
       </div> : <><div className="message-bubble user">{message.text}</div><div className="user-avatar">{avatar}</div></>}
     </article>
@@ -427,6 +451,7 @@ const StreamingAssistant = memo(function StreamingAssistant({ active, liveText, 
     <div className="genie-avatar"><Sparkles size={16} /></div>
     <div className="streaming-content">
       <div className="streaming-status"><LoaderCircle size={13} className="spin" /> {current ? activityLabel(current.name) : 'Thinking'}</div>
+      {tools.length > 0 && <ToolActivity tools={tools} />}
       {liveText ? <div className="message-bubble assistant streaming-text">{liveText}<span className="cursor-block" /></div> : <div className="typing-bubble"><i /><i /><i /></div>}
     </div>
   </article>

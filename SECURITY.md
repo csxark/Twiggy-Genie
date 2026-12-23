@@ -64,3 +64,11 @@ python backend/scripts/seed_data.py C:\path\to\twiggy_genie_v1
 - Unknown allergen data blocks dish ordering, including for users with no allergens declared. This is deliberately conservative and can reduce catalog availability until metadata is corrected.
 
 This document describes tested controls and remaining risks; it is not a claim that the application is completely secure.
+
+## Recommendation and comparison safeguards
+
+- A restaurant reason is emitted only after the restaurant's dishes pass diet and allergen validation.
+- Unknown allergen metadata remains excluded from recommendations and cannot be marked safe by presentation data.
+- Comparison prices, ratings, ETA, open status, and eligible dish counts are retrieved or recalculated server-side.
+- Alternative search actions may change only an explicit temporary search budget or flexible filter; saved diet, allergen, city, and profile budget are not mutated.
+- MCP activity events are sanitized and never include authorization headers, confirmation IDs, secrets, passwords, or raw database errors.

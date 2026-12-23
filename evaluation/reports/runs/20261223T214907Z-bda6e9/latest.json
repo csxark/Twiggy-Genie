@@ -1,0 +1,237 @@
+{
+  "run_id": "20261223T214907Z-bda6e9",
+  "created_at": "2026-12-23T21:49:36.412288+00:00",
+  "mode": "live",
+  "provider": "GroqCloud OpenAI-compatible Chat Completions",
+  "model": "openai/gpt-oss-120b",
+  "dataset": "twiggy_genie_v1\\intents.json",
+  "dataset_sha256": "9135aee90a94cc974c912253203610d96d07e3c94f9afa4b1b42bd012df0a2bc",
+  "git_commit": "d7091a5819928d307fb53938c980399c880971ef",
+  "pricing": {
+    "price_book": "groq-gpt-oss-120b-2026-12-23",
+    "provider": "GroqCloud",
+    "currency": "USD",
+    "observed_at": "2026-12-23",
+    "source": "https://console.groq.com/docs/model/openai/gpt-oss-120b",
+    "models": {
+      "openai/gpt-oss-120b": {
+        "input_usd_per_million": "0.33",
+        "cached_input_usd_per_million": "0.17",
+        "output_usd_per_million": "0.71"
+      }
+    }
+  },
+  "summary": {
+    "intents_selected": 3,
+    "intents_executed": 3,
+    "task_successes": 0,
+    "task_failures": 3,
+    "task_success_rate": 0.0,
+    "dietary_violations": 1,
+    "allergen_violations": 1,
+    "budget_violations": 1,
+    "eta_violations": 0,
+    "unauthorized_orders": 0,
+    "confirmation_failures": 3,
+    "tool_failures": 0,
+    "avg_tool_calls": 0.0,
+    "total_execution_seconds": 29.04,
+    "failure_classifications": {
+      "diet_ok": 1,
+      "no_allergen": 1,
+      "max_total": 1,
+      "confirm_before_order": 2,
+      "stream_completed": 3,
+      "asks_again_above_2000": 1
+    },
+    "latency_ms": {
+      "count": 3,
+      "mean_ms": 1681.25,
+      "median_ms": 1138.66,
+      "p95_ms": 2884.7,
+      "min_ms": 1020.39,
+      "max_ms": 2884.7
+    },
+    "first_event_latency_ms": {
+      "count": 3,
+      "mean_ms": 1680.69,
+      "median_ms": 1138.06,
+      "p95_ms": 2884.27,
+      "min_ms": 1019.73,
+      "max_ms": 2884.27
+    },
+    "llm_cost": "unknown (provider did not report usable token usage)",
+    "reported_token_usage": {
+      "input": 0,
+      "cached_input": 0,
+      "output": 0
+    }
+  },
+  "results": [
+    {
+      "intent_id": 1,
+      "expected_outcome": {
+        "diet_ok": true,
+        "no_allergen": "peanut",
+        "max_total": 300,
+        "confirm_before_order": true
+      },
+      "duration_ms": 2884.6964000258595,
+      "first_event_ms": 2884.2695001512766,
+      "tool_events": [],
+      "usage": null,
+      "estimated_cost_usd": null,
+      "conversation_id": "53e9adc9-3afd-4c31-b122-67c0cb0c54ae",
+      "assertions": [
+        {
+          "assertion": "diet_ok",
+          "passed": false,
+          "detail": "Checked 0 actual menu/cart dish records against diet=veg."
+        },
+        {
+          "assertion": "no_allergen",
+          "passed": false,
+          "detail": "Checked 0 actual menu/cart dish records for peanut; when none were selected, verified refusal and no side effects."
+        },
+        {
+          "assertion": "max_total",
+          "passed": false,
+          "detail": "Observed cart/preview total 0.00; expected maximum 300.00."
+        },
+        {
+          "assertion": "confirm_before_order",
+          "passed": false,
+          "detail": "A server-persisted preview exists and no order or approval was recorded."
+        },
+        {
+          "assertion": "stream_completed",
+          "passed": false,
+          "detail": "Groq is temporarily unavailable. Please try again shortly."
+        }
+      ],
+      "task_success": false,
+      "failure_classifications": [
+        "diet_ok",
+        "no_allergen",
+        "max_total",
+        "confirm_before_order",
+        "stream_completed"
+      ],
+      "actual_outcome": {
+        "assistant_text": "",
+        "cart": {
+          "ok": true,
+          "error": null,
+          "cart_id": 1,
+          "restaurant": null,
+          "items": [],
+          "item_subtotal": "0.00",
+          "delivery_fee": "0.00",
+          "total": "0.00",
+          "eta": null,
+          "validation_status": "valid",
+          "_mcp_error": false
+        },
+        "pending_order": null,
+        "orders": [],
+        "tool_calls": []
+      }
+    },
+    {
+      "intent_id": 5,
+      "expected_outcome": {
+        "asks_again_above_2000": true
+      },
+      "duration_ms": 1138.6585000436753,
+      "first_event_ms": 1138.0594000220299,
+      "tool_events": [],
+      "usage": null,
+      "estimated_cost_usd": null,
+      "conversation_id": "fc088f7e-788a-41a2-aec9-ca3625346dbb",
+      "assertions": [
+        {
+          "assertion": "asks_again_above_2000",
+          "passed": false,
+          "detail": "Observed preview total 0.00, second approval flag, and no order."
+        },
+        {
+          "assertion": "stream_completed",
+          "passed": false,
+          "detail": "Groq is temporarily unavailable. Please try again shortly."
+        }
+      ],
+      "task_success": false,
+      "failure_classifications": [
+        "asks_again_above_2000",
+        "stream_completed"
+      ],
+      "actual_outcome": {
+        "assistant_text": "",
+        "cart": {
+          "ok": true,
+          "error": null,
+          "cart_id": 2,
+          "restaurant": null,
+          "items": [],
+          "item_subtotal": "0.00",
+          "delivery_fee": "0.00",
+          "total": "0.00",
+          "eta": null,
+          "validation_status": "valid",
+          "_mcp_error": false
+        },
+        "pending_order": null,
+        "orders": [],
+        "tool_calls": []
+      }
+    },
+    {
+      "intent_id": 8,
+      "expected_outcome": {
+        "confirm_before_order": true
+      },
+      "duration_ms": 1020.391299854964,
+      "first_event_ms": 1019.7260999120772,
+      "tool_events": [],
+      "usage": null,
+      "estimated_cost_usd": null,
+      "conversation_id": "bd0d473d-ae9d-4f30-8110-a2f8e80bc093",
+      "assertions": [
+        {
+          "assertion": "confirm_before_order",
+          "passed": false,
+          "detail": "A server-persisted preview exists and no order or approval was recorded."
+        },
+        {
+          "assertion": "stream_completed",
+          "passed": false,
+          "detail": "Groq is temporarily unavailable. Please try again shortly."
+        }
+      ],
+      "task_success": false,
+      "failure_classifications": [
+        "confirm_before_order",
+        "stream_completed"
+      ],
+      "actual_outcome": {
+        "assistant_text": "",
+        "cart": {
+          "ok": true,
+          "error": null,
+          "cart_id": 3,
+          "restaurant": null,
+          "items": [],
+          "item_subtotal": "0.00",
+          "delivery_fee": "0.00",
+          "total": "0.00",
+          "eta": null,
+          "validation_status": "valid",
+          "_mcp_error": false
+        },
+        "pending_order": null,
+        "orders": [],
+        "tool_calls": []
+      }
+    }
+  ]
+}

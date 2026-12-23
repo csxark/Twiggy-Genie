@@ -7,7 +7,7 @@ vi.mock('./api', () => ({ apiJson: vi.fn() }))
 
 const searchCall = {
   name: 'search_restaurants', status: 'success' as const,
-  result: { ok: true, restaurants: [{ id: 'r1', name: 'Dosa House', cuisine: 'South Indian', city: 'Delhi', rating: 4.7, eta_minutes: 24, price_from: 90, is_open: true, matching_dishes: [{ id: 'd1', name: 'Masala Dosa', price: 120, veg_type: 'veg', jain_friendly: false, allergens: ['dairy'], prep_minutes: 15 }] }] },
+  result: { ok: true, restaurants: [{ id: 'r1', name: 'Dosa House', cuisine: 'South Indian', city: 'Delhi', rating: 4.7, eta_minutes: 24, price_from: 90, is_open: true, eligible_dish_count: 1, recommendation_reasons: [{ code: 'DIET_MATCH', label: 'Verified vegetarian-compatible dishes', verified: true }], matching_dishes: [{ id: 'd1', name: 'Masala Dosa', price: 120, veg_type: 'veg', jain_friendly: false, allergens: ['dairy'], prep_minutes: 15 }] }] },
 }
 const addDish = vi.fn(async () => undefined)
 
@@ -42,5 +42,12 @@ describe('RestaurantResults', () => {
     rerender(<RestaurantResults onAddDish={addDish} toolCalls={[{ name: 'search_restaurants', status: 'success', result: { ok: true, restaurants: [] } }]} />)
     expect(screen.queryByText(/no restaurants matched/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/restaurants to explore/i)).not.toBeInTheDocument()
+  })
+  it('shows verified recommendation reasons and compare selection', () => {
+    render(<RestaurantResults toolCalls={[searchCall]} onAddDish={addDish} />)
+    fireEvent.click(screen.getByRole('button', { name: /why recommended/i }))
+    expect(screen.getByText('Verified vegetarian-compatible dishes')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('checkbox', { name: /compare/i }))
+    expect(screen.getByText('1 selected')).toBeInTheDocument()
   })
 })

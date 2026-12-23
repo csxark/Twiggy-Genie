@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Clock3, LoaderCircle, MapPin, PackageCheck, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import { apiJson } from './api'
 import type { Order } from './types'
+import OrderTimeline from './OrderTimeline'
 
 type OrderDetail = Partial<Order> & { order_id?: number; eta_minutes?: number; status_history?: { status: string; created_at?: string; details?: string }[] }
 const money = (value: number | string | undefined) => `₹${Number(value ?? 0).toFixed(2)}`
@@ -35,6 +36,14 @@ export default function OrdersDialog({ open, onClose, initialOrderId }: { open: 
     const timer = open ? window.setTimeout(() => { void loadOrders() }, 0) : undefined
     return () => { if (timer !== undefined) window.clearTimeout(timer) }
   }, [open, loadOrders])
+  useEffect(() => {
+    if (!open || !selected || ['DELIVERED', 'CANCELLED'].includes(selected.status ?? '')) return
+    const timer = window.setInterval(() => {
+      const id = selected.id ?? selected.order_id
+      if (id) void loadOrder(id)
+    }, 15000)
+    return () => window.clearInterval(timer)
+  }, [open, selected, loadOrder])
 
   async function cancelOrder() {
     if (cancelId === null) return
@@ -50,7 +59,6 @@ export default function OrdersDialog({ open, onClose, initialOrderId }: { open: 
   }
 
   const orderId = selected?.id ?? selected?.order_id
-  const events = selected?.events ?? selected?.status_history ?? []
   const canCancel = selected?.status === 'PLACED' || selected?.status === 'ACCEPTED'
   return <>
     <section className="orders-page" aria-labelledby="orders-title">
@@ -62,7 +70,7 @@ export default function OrdersDialog({ open, onClose, initialOrderId }: { open: 
         <section className="order-detail-card"><h3>Order summary</h3>{selected.restaurant?.name && <p><strong>{selected.restaurant.name}</strong></p>}{selected.items?.map((item) => <div className="order-detail-line" key={item.dish_id}><span>{item.quantity} × {item.name}</span><strong>{money(item.subtotal)}</strong></div>)}<div className="order-detail-line"><span>Subtotal</span><strong>{money(selected.item_subtotal)}</strong></div><div className="order-detail-line"><span>Delivery fee</span><strong>{money(selected.delivery_fee)}</strong></div><div className="order-detail-total"><span>Total payable</span><strong>{money(selected.total)}</strong></div></section>
         <div className="order-detail-address"><MapPin size={15} /><span>{selected.delivery_address ?? 'Delivery address unavailable'}</span></div>
         {selected.eta_minutes && <p className="order-detail-eta"><Clock3 size={14} /> Estimated delivery: {selected.eta_minutes} minutes</p>}
-        <section className="order-timeline"><h3>Status history</h3>{events.length ? events.map((event, index) => <div className="order-event" key={`${event.status}-${event.created_at ?? index}`}><i /><div><strong>{statusText(event.status)}</strong>{event.created_at && <small>{new Date(event.created_at).toLocaleString()}</small>}{event.details && <small>{event.details}</small>}</div></div>) : <p>Status updates are not available yet.</p>}</section>
+        <OrderTimeline order={selected} />
         {canCancel && <button className="danger-outline-button" disabled={busy} onClick={() => setCancelId(orderId ?? null)}>Cancel order</button>}
       </div> : <div className="orders-list-body">
         {busy && orders.length > 0 && <div className="orders-refreshing"><LoaderCircle className="spin" size={14} /> Refreshing order status…</div>}

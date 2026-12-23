@@ -99,3 +99,11 @@ See [SECURITY.md](SECURITY.md) for the threat model, attacker cases, confirmatio
 - `mcp_server/`: unchanged commerce tool service, reused through Streamable HTTP.
 
 The automated ordering integration uses a scripted deterministic provider response with the real HTTP MCP server and real confirmation flow. Live provider traffic uses `openai/gpt-oss-120b` and requires `GROQ_API_KEY`.
+
+## Recommendation, comparison, alternative, and timeline data
+
+- MCP search results include optional recommendation reasons, scores, and eligible dish counts derived only from filtered catalogue records.
+- Comparison endpoints re-fetch menus and reapply profile restrictions; frontend prices and ratings are never authoritative.
+- Empty-result alternatives are server-structured and identify hard versus temporary search constraints.
+- Tool stream events include operation, start/completion timestamps, duration, status, and sanitized display summaries.
+- Order detail and tracking responses expose persisted `OrderStatusEvent` rows; the frontend renders them in a reusable timeline component.

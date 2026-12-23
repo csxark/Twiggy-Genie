@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
+from dotenv import dotenv_values
 
 from evaluation.agent_client import GenieClient
 from evaluation.config import PRICING_PATH, REPORT_DIR, ROOT
@@ -38,7 +39,8 @@ async def run(*, ids: set[int] | None = None, limit: int | None = None, mode: st
     if len(intents) < 25 and not allow_small:
         raise ValueError(f"Selected {len(intents)} intents; at least 25 are required unless --allow-small is set")
     if mode not in {"live", "deterministic"}: raise ValueError("Mode must be deterministic or live")
-    if mode == "live" and not os.environ.get("GROQ_API_KEY"):
+    env_file_key = dotenv_values(ROOT / ".env").get("GROQ_API_KEY")
+    if mode == "live" and not (os.environ.get("GROQ_API_KEY") or env_file_key):
         raise RuntimeError("Live mode requires GROQ_API_KEY; no services or evaluation users were started")
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
     total_started = time.perf_counter()

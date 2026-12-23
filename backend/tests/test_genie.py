@@ -150,6 +150,50 @@ def test_genie_menu_explorer_uses_authenticated_mcp_result(client, monkeypatch):
     assert seen == {"name": "get_menu", "arguments": {"restaurant_id": "R001"}}
 
 
+def test_genie_comparison_and_alternatives_are_structured(client, monkeypatch):
+    signup = client.post("/api/genie/auth/signup", json={
+        "email": "comparison@example.com",
+        "password": "correct-horse-battery",
+        "city": "Delhi",
+        "diet": "jain",
+        "allergens": ["Peanut"],
+        "default_budget": 500,
+    })
+    assert signup.status_code == 201
+
+    async def fake_mcp_call(token, name, arguments=None, **kwargs):
+        if name == "get_menu":
+            return {
+                "ok": True,
+                "restaurant": {"id": arguments["restaurant_id"], "name": "Verified Kitchen", "city": "Delhi", "cuisine": "North Indian", "rating": 4.6, "is_open": True},
+                "dishes": [{"id": "D1", "name": "Jeera Rice", "price": "231.00", "veg_type": "veg", "jain_friendly": True, "allergens": [], "allergens_known": True, "spice_level": 1}],
+            }
+        if name == "search_restaurants":
+            return {
+                "ok": True,
+                "restaurants": [],
+                "alternatives": {
+                    "has_results": False,
+                    "reason_code": "BUDGET_TOO_LOW",
+                    "explanation": "No verified eligible dishes were found within the requested budget.",
+                    "protected_constraints": ["diet", "allergens", "city"],
+                    "alternatives": [{"id": "budget_350", "label": "Try a ₹350 search budget", "type": "TEMPORARY_BUDGET", "proposed_value": 350}],
+                },
+            }
+        raise AssertionError(name)
+
+    monkeypatch.setattr(genie_routes, "_mcp_call", fake_mcp_call)
+    comparison = client.post("/api/genie/restaurants/compare", json={"restaurant_ids": ["R001", "R002"]})
+    assert comparison.status_code == 200
+    assert comparison.json()["items"][0]["eligible_dish_count"] == 1
+    assert comparison.json()["items"][0]["lowest_eligible_dish_price"] == 231
+
+    alternatives = client.post("/api/genie/alternatives/search", json={"message": "Find Jain food without peanuts", "city": "Delhi", "max_budget": 300})
+    assert alternatives.status_code == 200
+    assert alternatives.json()["alternatives"]["reason_code"] == "BUDGET_TOO_LOW"
+    assert alternatives.json()["alternatives"]["alternatives"][0]["type"] == "TEMPORARY_BUDGET"
+
+
 def test_genie_preview_uses_saved_address_and_hides_confirmation_id(client, monkeypatch):
     signup = client.post("/api/genie/auth/signup", json={"email": "preview-flow@example.com", "password": "correct-horse-battery", "city": "Bengaluru", "delivery_address": "7 Test Lane"})
     assert signup.status_code == 201

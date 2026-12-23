@@ -24,6 +24,40 @@ from mcp_server.app.auth import ToolFailure
 from mcp_server.app.schemas.restaurant import MatchingDish, RestaurantMatch
 
 
+def _recommendation_reasons(profile, restaurant, eligible, effective_budget, cuisine, search_query, spice_only):
+    reasons = []
+    reasons.append({"code": "DIET_MATCH", "label": f"Verified {profile.diet}-compatible dishes", "verified": True})
+    if profile.allergens:
+        reasons.append({"code": "ALLERGEN_MATCH", "label": "Eligible dishes pass your saved allergen restrictions", "verified": True})
+    if effective_budget is not None:
+        reasons.append({"code": "BUDGET_MATCH", "label": f"Eligible dishes start within your ₹{effective_budget:g} budget", "verified": True})
+    if cuisine:
+        reasons.append({"code": "CUISINE_MATCH", "label": f"Matches {cuisine} cuisine", "verified": True})
+    elif search_query:
+        reasons.append({"code": "SEARCH_MATCH", "label": "Matches your requested dish or category", "verified": True})
+    if spice_only:
+        reasons.append({"code": "SPICE_MATCH", "label": "Includes dishes matching the spice preference", "verified": True})
+    if restaurant.rating:
+        reasons.append({"code": "RATING", "label": f"Rated {restaurant.rating:.1f}/5", "verified": True})
+    eta = delivery_eta(restaurant, profile, min(dish.prep_minutes for dish in eligible))
+    if eta["eta_minutes"] < 30:
+        reasons.append({"code": "ETA_MATCH", "label": f"Estimated delivery in about {eta['eta_minutes']} minutes", "verified": True})
+    return reasons
+
+
+def _recommendation_score(profile, restaurant, eligible, effective_budget, eta, cuisine):
+    score = 30.0
+    score += 25.0 if profile.allergens else 20.0
+    if effective_budget is not None and min(dish.price for dish in eligible) <= effective_budget:
+        score += 20.0
+    if cuisine and cuisine.casefold() in restaurant.cuisine.casefold():
+        score += 10.0
+    score += min(float(restaurant.rating or 0), 5.0) * 2.0
+    if eta["eta_minutes"] <= 30:
+        score += 5.0
+    return round(score, 1)
+
+
 def _safe_for_profile(profile, dish: Dish) -> bool:
     try:
         validate_diet(profile, dish)
@@ -86,6 +120,8 @@ def search_restaurants(
         eta = delivery_eta(restaurant, profile, min(dish.prep_minutes for dish in eligible))
         if max_eta_minutes is not None and eta["eta_minutes"] > max_eta_minutes:
             continue
+        reasons = _recommendation_reasons(profile, restaurant, eligible, effective_budget, cuisine, search_query if search_query and not spicy_only else None, spicy_only)
+        score = _recommendation_score(profile, restaurant, eligible, effective_budget, eta, cuisine)
         matches.append(RestaurantMatch(
             id=restaurant.id,
             name=restaurant.name,
@@ -95,7 +131,20 @@ def search_restaurants(
             is_open=restaurant.is_open,
             eta_minutes=eta["eta_minutes"],
             price_from=min(dish.price for dish in eligible),
-            matching_dishes=[MatchingDish(id=d.id, name=d.name, price=d.price, veg_type=d.veg_type, jain_friendly=d.jain_friendly, allergens=d.allergens or [], prep_minutes=d.prep_minutes) for d in eligible[:5]],
+            matching_dishes=[MatchingDish(
+                id=d.id,
+                name=d.name,
+                price=d.price,
+                veg_type=d.veg_type,
+                jain_friendly=d.jain_friendly,
+                allergens=d.allergens or [],
+                prep_minutes=d.prep_minutes,
+                spice_level=d.spice_level,
+                allergens_known=d.allergens_known,
+            ) for d in eligible[:5]],
+            recommendation_reasons=reasons,
+            eligible_dish_count=len(eligible),
+            score=score,
         ))
     if sort_by == "rating":
         matches.sort(key=lambda result: (-result.rating, result.id))
@@ -105,7 +154,27 @@ def search_restaurants(
         matches.sort(key=lambda result: (result.eta_minutes, result.id))
     total = len(matches)
     start = (page - 1) * page_size
-    return {"restaurants": matches[start:start + page_size], "total": total, "page": page, "page_size": page_size}
+    alternatives = None
+    if not matches:
+        alternatives_payload = {
+            "has_results": False,
+            "reason_code": "NO_ELIGIBLE_RESULTS",
+            "explanation": "No verified eligible dishes were found for the selected city and restrictions.",
+            "protected_constraints": ["diet", "allergens", "city"],
+            "alternatives": [],
+        }
+        if effective_budget is not None:
+            alternatives_payload["reason_code"] = "BUDGET_TOO_LOW"
+            alternatives_payload["explanation"] = "No verified eligible dishes were found within the requested budget."
+            for amount in (effective_budget + 50, effective_budget + 100):
+                alternatives_payload["alternatives"].append({
+                    "id": f"budget_{int(amount)}",
+                    "label": f"Try a ₹{int(amount)} search budget",
+                    "type": "TEMPORARY_BUDGET",
+                    "proposed_value": int(amount),
+                })
+        alternatives = alternatives_payload
+    return {"restaurants": matches[start:start + page_size], "total": total, "page": page, "page_size": page_size, "alternatives": alternatives}
 
 
 def get_menu(db: Session, user: User, restaurant_id: str, *, veg_only: bool, max_price: Decimal | None, max_spice_level: int | None) -> dict:
@@ -120,7 +189,7 @@ def get_menu(db: Session, user: User, restaurant_id: str, *, veg_only: bool, max
     results = [
         {"id": dish.id, "restaurant_id": dish.restaurant_id, "name": dish.name, "price": dish.price, "veg_type": dish.veg_type,
          "jain_friendly": dish.jain_friendly, "spice_level": dish.spice_level, "allergens": dish.allergens or [],
-         "prep_minutes": dish.prep_minutes, "rating": dish.rating}
+         "prep_minutes": dish.prep_minutes, "rating": dish.rating, "allergens_known": dish.allergens_known}
         for dish in dishes
         if _safe_for_profile(profile, dish)
         and (not veg_only or dish.veg_type.casefold() in {"veg", "vegetarian"})

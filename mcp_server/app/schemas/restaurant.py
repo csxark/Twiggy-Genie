@@ -28,6 +28,30 @@ class MatchingDish(BaseModel):
     allergens: list[str]
     prep_minutes: int
 
+    spice_level: int | None = None
+    allergens_known: bool = True
+
+
+class RecommendationReason(BaseModel):
+    code: str
+    label: str
+    verified: bool = True
+
+
+class SearchAlternative(BaseModel):
+    id: str
+    label: str
+    type: str
+    proposed_value: str | int | float | None = None
+
+
+class AlternativeResult(BaseModel):
+    has_results: bool
+    reason_code: str | None = None
+    explanation: str | None = None
+    protected_constraints: list[str] = Field(default_factory=list)
+    alternatives: list[SearchAlternative] = Field(default_factory=list)
+
 
 class RestaurantMatch(BaseModel):
     id: str
@@ -39,6 +63,9 @@ class RestaurantMatch(BaseModel):
     eta_minutes: int
     price_from: Decimal
     matching_dishes: list[MatchingDish]
+    recommendation_reasons: list[RecommendationReason] = Field(default_factory=list)
+    eligible_dish_count: int = 0
+    score: float = 0
 
 
 class RestaurantSearchOutput(ToolOutput):
@@ -46,6 +73,7 @@ class RestaurantSearchOutput(ToolOutput):
     total: int = 0
     page: int = 1
     page_size: int = 10
+    alternatives: AlternativeResult | None = None
 
 
 class MenuDish(BaseModel):
@@ -59,6 +87,7 @@ class MenuDish(BaseModel):
     allergens: list[str]
     prep_minutes: int
     rating: float
+    allergens_known: bool = True
 
 
 class MenuOutput(ToolOutput):

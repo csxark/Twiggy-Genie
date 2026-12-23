@@ -41,6 +41,8 @@ class Settings(BaseSettings):
 
     @property
     def migration_database_url(self) -> str:
+        if self.database_url.startswith("sqlite"):
+            return _psycopg_url(self.database_url)
         return _psycopg_url(self.database_url_unpooled or self.database_url)
 
     @model_validator(mode="after")

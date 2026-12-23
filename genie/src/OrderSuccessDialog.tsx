@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { ArrowRight, Check, MapPin, PackageCheck } from 'lucide-react'
 import type { Order } from './types'
+import OrderTimeline from './OrderTimeline'
 
 const money = (value: number | string | undefined) => `₹${Number(value ?? 0).toFixed(2)}`
 
@@ -18,6 +19,7 @@ export default function OrderSuccessDialog({ order, onClose, onTrack }: { order:
       <div className="success-detail"><MapPin size={15} /> {order.delivery_address ?? 'Saved delivery address'}</div>
       <div className="success-total"><span>Total payable</span><strong>{money(order.total)}</strong></div>
       {order.eta_minutes && <p className="success-eta">Estimated arrival in about {order.eta_minutes} minutes.</p>}
+      <OrderTimeline order={order} />
       <div className="success-actions"><button className="secondary-button" onClick={onClose}>Continue exploring</button><button className="primary-button" onClick={() => onTrack(order.id)}>Track order <ArrowRight size={15} /></button></div>
     </>}
   </dialog>

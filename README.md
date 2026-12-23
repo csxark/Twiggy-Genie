@@ -102,5 +102,12 @@ Security controls and adversarial test instructions are in [SECURITY.md](SECURIT
 
 See [backend/README.md](backend/README.md), [mcp_server/README.md](mcp_server/README.md), and [ARCHITECTURE.md](ARCHITECTURE.md) for API, transport, and architecture details.
 ## Evaluation
-
 Run `python -m evaluation.runner --mode deterministic --limit 25` for the real BFF and MCP benchmark without an LLM key. See [evaluation/README.md](evaluation/README.md) for all CLI options and report locations.
+
+## Explainable discovery and ordering features
+
+- Restaurant cards include deterministic reasons based on diet, verified allergen metadata, budget fit, cuisine, rating, and ETA.
+- Users can compare up to three eligible restaurants using authoritative menu and restaurant records.
+- Empty searches return protected-constraint analysis and explicit temporary budget alternatives without changing the saved profile.
+- MCP tool activity is streamed in the chat with friendly labels, status, and duration.
+- Confirmed orders include a visual status timeline based only on persisted status events and the existing status simulator.

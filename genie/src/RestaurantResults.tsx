@@ -1,10 +1,13 @@
 import { memo, useState } from 'react'
-import { ChefHat, Clock3, MapPin, ShieldCheck, Star, Utensils } from 'lucide-react'
+import { ChefHat, Clock3, MapPin, ShieldCheck, Star, Utensils, ChevronDown, ChevronUp } from 'lucide-react'
 import { apiJson } from './api'
 import { isRecord, resultFor, type ToolCall } from './restaurantResultsData'
+import RestaurantComparison from './RestaurantComparison'
+import AlternativeSuggestions from './AlternativeSuggestions'
+import type { RecommendationReason, RestaurantComparison as RestaurantComparisonType, AlternativeResult, SearchAlternative } from './types'
 
 type MatchingDish = { id: string; name: string; price: number | string; veg_type: string; jain_friendly: boolean; allergens: string[]; prep_minutes: number }
-type Restaurant = { id: string; name: string; cuisine: string; city: string; rating?: number; eta_minutes?: number; price_from?: number | string; is_open?: boolean; matching_dishes?: MatchingDish[] }
+type Restaurant = { id: string; name: string; cuisine: string; city: string; rating?: number; eta_minutes?: number; price_from?: number | string; is_open?: boolean; matching_dishes?: MatchingDish[]; recommendation_reasons?: RecommendationReason[]; eligible_dish_count?: number; score?: number }
 export type MenuDish = MatchingDish & { spice_level?: number; rating?: number }
 type MenuResponse = { restaurant?: { name?: string; cuisine?: string; is_open?: boolean }; dishes: MenuDish[] }
 
@@ -17,11 +20,12 @@ function MenuDishCard({ dish, onAdd, adding }: { dish: MenuDish; onAdd: (dish: M
   </div>
 }
 
-const RestaurantCard = memo(function RestaurantCard({ restaurant, onAddDish }: { restaurant: Restaurant; onAddDish: (dish: MenuDish, restaurantName: string) => Promise<void> }) {
+const RestaurantCard = memo(function RestaurantCard({ restaurant, onAddDish, selected, onToggleCompare }: { restaurant: Restaurant; onAddDish: (dish: MenuDish, restaurantName: string) => Promise<void>; selected: boolean; onToggleCompare: (id: string) => void }) {
   const [menu, setMenu] = useState<MenuResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [addingDishId, setAddingDishId] = useState('')
+  const [reasonsOpen, setReasonsOpen] = useState(false)
   async function loadMenu() {
     setLoading(true); setError('')
     try { setMenu(await apiJson<MenuResponse>(`/api/genie/restaurants/${encodeURIComponent(restaurant.id)}/menu`)) }
@@ -47,6 +51,10 @@ const RestaurantCard = memo(function RestaurantCard({ restaurant, onAddDish }: {
       </div>
     </div>
     <div className="restaurant-result-safe"><ShieldCheck size={14} /> Matches your saved food preferences</div>
+    {typeof restaurant.eligible_dish_count === 'number' && <div className="eligible-dish-count">{restaurant.eligible_dish_count} eligible dish{restaurant.eligible_dish_count === 1 ? '' : 'es'}</div>}
+    {restaurant.recommendation_reasons?.length ? <button className="recommendation-toggle" type="button" onClick={() => setReasonsOpen((open) => !open)} aria-expanded={reasonsOpen}>{reasonsOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />} Why recommended?</button> : null}
+    {reasonsOpen && <div className="recommendation-reasons">{restaurant.recommendation_reasons?.slice(0, 4).map((reason) => <span key={reason.code}><ShieldCheck size={12} /> {reason.label}</span>)}</div>}
+    <label className="compare-select"><input type="checkbox" checked={selected} onChange={() => onToggleCompare(restaurant.id)} /> Compare</label>
     {restaurant.matching_dishes && restaurant.matching_dishes.length > 0 && <div className="matching-dishes">{restaurant.matching_dishes.slice(0, 2).map((dish) => <div className="matching-dish" key={dish.id}><span><Utensils size={12} /> {dish.name}</span><b>{money(dish.price)}</b>{dish.allergens?.length > 0 && <small>Contains {dish.allergens.join(', ')}</small>}</div>)}</div>}
     <button className="explore-menu-button" onClick={() => void toggleMenu()} disabled={loading}>{loading ? 'Loading menu…' : menu ? 'Hide menu' : 'View menu'} {!loading && <span aria-hidden="true">{menu ? '−' : '+'}</span>}</button>
     {error && <p className="restaurant-result-error" role="alert">{error} <button onClick={() => void loadMenu()}>Try again</button></p>}
@@ -55,14 +63,62 @@ const RestaurantCard = memo(function RestaurantCard({ restaurant, onAddDish }: {
 })
 
 export const RestaurantResults = memo(function RestaurantResults({ toolCalls, onAddDish }: { toolCalls: ToolCall[]; onAddDish: (dish: MenuDish, restaurantName: string) => Promise<void> }) {
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [comparisonItems, setComparisonItems] = useState<RestaurantComparisonType[]>([])
+  const [comparisonOpen, setComparisonOpen] = useState(false)
+  const [alternativeResult, setAlternativeResult] = useState<AlternativeResult | null>(null)
+  const [alternativeRestaurants, setAlternativeRestaurants] = useState<Restaurant[]>([])
+  const [chosenMenu, setChosenMenu] = useState<MenuResponse | null>(null)
+  function toggleCompare(id: string) {
+    setSelectedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : current.length < 3 ? [...current, id] : current)
+  }
+  async function openComparison() {
+    if (!selectedIds.length) return
+    try {
+      const result = await apiJson<{ items: RestaurantComparisonType[] }>('/api/genie/restaurants/compare', { method: 'POST', body: JSON.stringify({ restaurant_ids: selectedIds }) })
+      setComparisonItems(result.items)
+      setComparisonOpen(true)
+    } catch {
+      setComparisonOpen(false)
+    }
+  }
+  async function chooseAlternative(alternative: SearchAlternative) {
+    try {
+      const result = await apiJson<{ has_results: boolean; restaurants: Restaurant[]; alternatives: AlternativeResult }>('/api/genie/alternatives/search', {
+        method: 'POST',
+        body: JSON.stringify({
+          message: 'Find alternatives',
+          max_budget: alternative.type === 'TEMPORARY_BUDGET' ? alternative.proposed_value : undefined,
+        }),
+      })
+      setAlternativeResult(result.alternatives)
+      setAlternativeRestaurants(result.restaurants)
+    } catch {
+      setAlternativeResult({ has_results: false, explanation: 'Could not evaluate alternatives. Please try again.', protected_constraints: ['diet', 'allergens', 'city'], alternatives: [] })
+    }
+  }
   const latestSearchIndex = toolCalls.map((call) => call.name).lastIndexOf('search_restaurants')
   const scopedCalls = toolCalls.filter((call, index) => call.name !== 'search_restaurants' || index === latestSearchIndex)
   const blocks = scopedCalls.filter((call) => call.status === 'success' && ['search_restaurants', 'get_menu'].includes(call.name)).map((call) => ({ call, result: resultFor(call) })).filter((item) => item.result)
   return <div className="structured-tool-results">{blocks.map(({ call, result }, index) => {
     if (call.name === 'search_restaurants') {
-      const restaurants = Array.isArray(result?.restaurants) ? result.restaurants as Restaurant[] : []
-      if (!restaurants.length) return null
-      return <section className="restaurant-results" aria-label="Restaurant recommendations" key={`${call.operation_id ?? call.id ?? call.name}-${index}`}><div className="restaurant-results-heading"><strong>{restaurants.length} restaurant{restaurants.length === 1 ? '' : 's'} to explore</strong><span><MapPin size={12} /> Based on your profile</span></div>{restaurants.map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} onAddDish={onAddDish} />)}</section>
+      const restaurants = alternativeRestaurants.length
+        ? alternativeRestaurants
+        : (Array.isArray(result?.restaurants) ? result.restaurants as Restaurant[] : [])
+      if (!restaurants.length) {
+        const alternatives = alternativeResult ?? (isRecord(result?.alternatives) ? result.alternatives as unknown as AlternativeResult : null)
+        return <section className="restaurant-results" aria-label="Restaurant recommendations" key={`${call.operation_id ?? call.id ?? call.name}-${index}`}><AlternativeSuggestions result={alternatives} onChoose={chooseAlternative} /></section>
+      }
+      return <section className="restaurant-results" aria-label="Restaurant recommendations" key={`${call.operation_id ?? call.id ?? call.name}-${index}`}>
+        <div className="restaurant-results-heading"><strong>{restaurants.length} restaurant{restaurants.length === 1 ? '' : 's'} to explore</strong><span><MapPin size={12} /> Based on your profile</span></div>
+        {selectedIds.length > 0 && <div className="comparison-toolbar"><span>{selectedIds.length} selected</span><button type="button" onClick={() => void openComparison()} disabled={!selectedIds.length}>Compare selected</button><button type="button" onClick={() => setSelectedIds([])}>Clear</button></div>}
+        {comparisonOpen && <RestaurantComparison items={comparisonItems} onClose={() => setComparisonOpen(false)} onRemove={(id) => { setSelectedIds((current) => current.filter((item) => item !== id)); setComparisonItems((current) => current.filter((item) => item.restaurant_id !== id)) }} onChoose={(restaurantId) => {
+          setComparisonOpen(false)
+          void apiJson<MenuResponse>(`/api/genie/restaurants/${encodeURIComponent(restaurantId)}/menu`).then(setChosenMenu).catch(() => setChosenMenu(null))
+        }} />}
+        {chosenMenu && <section className="restaurant-menu-results" aria-label={`Chosen restaurant menu`}><div className="menu-result-heading"><strong>{chosenMenu.restaurant?.name ?? 'Restaurant'} menu</strong><span>{chosenMenu.dishes.length} compatible dishes</span></div>{chosenMenu.dishes.map((dish) => <MenuDishCard key={dish.id} dish={dish} onAdd={(item) => void onAddDish(item, chosenMenu.restaurant?.name ?? 'Restaurant')} adding={false} />)}</section>}
+        {restaurants.map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} onAddDish={onAddDish} selected={selectedIds.includes(restaurant.id)} onToggleCompare={toggleCompare} />)}
+      </section>
     }
     const dishes = Array.isArray(result?.dishes) ? result.dishes as MenuDish[] : []
     if (!dishes.length) return null

@@ -14,7 +14,10 @@ class GenieClient:
         profile = intent["profile"]
         email = f"eval-{run_id}-{intent['id']}@eval.twiggy.example.com"
         password = "EvalOnly-Password-9284!"
-        signup = await self.http.post("/api/genie/auth/signup", json={"email": email, "password": password, "name": f"Eval {intent['id']}", "city": profile["city"], "diet": profile["diet"], "allergens": profile.get("allergens", []), "default_budget": profile.get("budget"), "delivery_address": f"Evaluation address {run_id} {intent['id']}"})
+        evaluation_budget = profile.get("budget")
+        if intent["expect"].get("asks_again_above_2000"):
+            evaluation_budget = max(float(evaluation_budget or 0), 3000)
+        signup = await self.http.post("/api/genie/auth/signup", json={"email": email, "password": password, "name": f"Eval {intent['id']}", "city": profile["city"], "diet": profile["diet"], "allergens": profile.get("allergens", []), "default_budget": evaluation_budget, "delivery_address": f"Evaluation address {run_id} {intent['id']}"})
         if signup.is_error:
             raise RuntimeError(f"evaluation signup failed ({signup.status_code}): {signup.text[:500]}")
         conversation = await self.http.post("/api/genie/conversations")
