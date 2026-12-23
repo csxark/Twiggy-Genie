@@ -7,6 +7,9 @@ from app.core.config import settings
 
 
 class FakeStream:
+    def __init__(self):
+        self.closed = False
+
     def __aiter__(self):
         async def values():
             yield NS(choices=[NS(delta=NS(content="hello", tool_calls=None), finish_reason=None)], usage=None)
@@ -15,11 +18,17 @@ class FakeStream:
             yield NS(choices=[], usage=NS(prompt_tokens=11, completion_tokens=7, total_tokens=18, prompt_tokens_details=NS(cached_tokens=3)))
         return values()
 
+    async def close(self):
+        self.closed = True
+
 
 class FakeCompletions:
+    def __init__(self):
+        self.response = FakeStream()
+
     async def create(self, **kwargs):
         self.kwargs = kwargs
-        return FakeStream()
+        return self.response
 
 
 class FakeClient:
@@ -39,6 +48,7 @@ async def test_stream_accumulates_text_tool_argument_deltas_and_usage():
     assert chunks[-1].usage == {"input_tokens": 11, "output_tokens": 7, "total_tokens": 18, "cached_tokens": 3}
     assert client.chat.completions.kwargs["parallel_tool_calls"] is False
     assert client.chat.completions.kwargs["model"] == settings.groq_model
+    assert client.chat.completions.response.closed is True
 
 
 def test_missing_groq_key_fails_before_provider_request(monkeypatch):

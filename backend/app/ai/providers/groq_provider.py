@@ -40,3 +40,5 @@ class GroqChatProvider:
                 yield CompletionChunk(text=text, tool_calls=calls, finish_reason=finish, usage=usage)
         except (APITimeoutError, APIConnectionError, RateLimitError):
             raise
+        finally:
+            await response.close()

@@ -83,6 +83,22 @@ def test_genie_profile_preferences_are_editable_through_cookie_session(client):
     assert response.json()["delivery_address"] == "12 Garden Road"
 
 
+def test_genie_menu_explorer_uses_authenticated_mcp_result(client, monkeypatch):
+    signup = client.post("/api/genie/auth/signup", json={"email": "menu-explorer@example.com", "password": "correct-horse-battery", "city": "Bengaluru"})
+    assert signup.status_code == 201
+    seen = {}
+
+    async def fake_mcp_call(token, name, arguments=None, **kwargs):
+        seen.update({"name": name, "arguments": arguments})
+        return {"ok": True, "restaurant": {"id": "R001", "name": "Sample Kitchen", "is_open": True}, "dishes": [{"id": "D0001", "name": "Rice Bowl", "price": "100.00", "veg_type": "veg", "jain_friendly": True, "allergens": [], "prep_minutes": 10}]}
+
+    monkeypatch.setattr(genie_routes, "_mcp_call", fake_mcp_call)
+    response = client.get("/api/genie/restaurants/R001/menu")
+    assert response.status_code == 200
+    assert response.json()["dishes"][0]["id"] == "D0001"
+    assert seen == {"name": "get_menu", "arguments": {"restaurant_id": "R001"}}
+
+
 def test_groq_chat_without_key_returns_clear_stream_error(client, monkeypatch):
     monkeypatch.setattr(genie_routes.settings, "groq_api_key", None)
     signup = client.post("/api/genie/auth/signup", json={"email": "missing-groq@example.com", "password": "correct-horse-battery", "city": "Pune"})
