@@ -64,4 +64,18 @@ describe('App request lifecycle', () => {
     expect(await screen.findByText('₹170.00')).toBeInTheDocument()
     expect(requests).toContain('/api/genie/conversations/c2')
   })
+
+  it('offers a jump-to-latest action when the user scrolls away from the bottom', async () => {
+    window.history.replaceState({}, '', '/app')
+    vi.stubGlobal('fetch', authenticatedResponses([]))
+    render(<App />)
+    await screen.findByRole('button', { name: /first plan/i })
+    const scroll = document.querySelector('.chat-scroll') as HTMLDivElement
+    Object.defineProperties(scroll, { scrollHeight: { configurable: true, value: 900 }, clientHeight: { configurable: true, value: 500 } })
+    fireEvent.scroll(scroll)
+    const jump = await screen.findByRole('button', { name: /jump to latest/i })
+    fireEvent.click(jump)
+    expect(scroll.scrollTop).toBe(900)
+    expect(screen.queryByRole('button', { name: /jump to latest/i })).not.toBeInTheDocument()
+  })
 })

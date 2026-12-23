@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, AsyncIterator, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx as httpx2
 from jsonschema import ValidationError as JSONSchemaValidationError, validate as validate_json
@@ -25,7 +25,10 @@ from app.api.routes.auth import output_profile
 from app.core.config import settings
 from app.core.security import create_access_token, decode_access_token
 from app.db.session import SessionLocal, get_db
-from app.models import GenieConversation, User, UserProfile
+from app.models import GenieConversation, Restaurant, User, UserProfile
+from app.repositories.commerce import find_cart, find_cart_item_for_user, list_orders_for_user
+from app.schemas import CartItemIn, CartItemPatch
+from app.services.commerce import CommerceError, add_cart_item, advance_order, cart_summary, invalidate_confirmations_for_cart, serialize_order
 from app.repositories.users import find_user_by_email
 from app.schemas import LoginIn, ProfilePatch, SignupIn
 from app.core.security import hash_password, verify_password
@@ -64,6 +67,7 @@ class ConfirmationIn(BaseModel):
 
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
+    operation_id: UUID = Field(default_factory=uuid4)
 
 
 class GenieSignupIn(SignupIn):
@@ -318,6 +322,154 @@ async def genie_restaurant_menu(restaurant_id: str, principal=Depends(genie_prin
     return {key: value for key, value in result.items() if key != "_mcp_error"}
 
 
+@router.post("/cart/items")
+def genie_add_cart_item(payload: CartItemIn, request: Request, principal=Depends(genie_principal), db: Session = Depends(get_db)) -> dict:
+    _check_origin(request)
+    user, _token = principal
+    try:
+        result = add_cart_item(db, user, payload.dish_id, payload.quantity)
+        db.commit()
+        return result
+    except CommerceError as exc:
+        db.rollback()
+        raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message, "details": exc.details}) from None
+
+
+@router.get("/cart")
+def genie_get_cart(principal=Depends(genie_principal), db: Session = Depends(get_db)) -> dict:
+    user, _token = principal
+    try:
+        return cart_summary(db, user)
+    except CommerceError as exc:
+        raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message, "details": exc.details}) from None
+
+
+@router.patch("/cart/items/{item_id}")
+def genie_update_cart_item(item_id: int, payload: CartItemPatch, request: Request, principal=Depends(genie_principal), db: Session = Depends(get_db)) -> dict:
+    _check_origin(request)
+    user, _token = principal
+    item = find_cart_item_for_user(db, user.id, item_id)
+    if item is None:
+        raise HTTPException(404, detail={"code": "CART_ITEM_NOT_FOUND", "message": "Cart item was not found."})
+    if not item.dish.restaurant.is_open:
+        raise HTTPException(409, detail={"code": "RESTAURANT_CLOSED", "message": "Restaurant is closed."})
+    item.quantity = payload.quantity
+    invalidate_confirmations_for_cart(db, user.id, item.cart_id)
+    try:
+        result = cart_summary(db, user)
+        db.commit()
+        return result
+    except CommerceError as exc:
+        db.rollback()
+        raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message, "details": exc.details}) from None
+
+
+@router.delete("/cart/items/{item_id}")
+def genie_remove_cart_item(item_id: int, request: Request, principal=Depends(genie_principal), db: Session = Depends(get_db)) -> dict:
+    _check_origin(request)
+    user, _token = principal
+    item = find_cart_item_for_user(db, user.id, item_id)
+    if item is None:
+        raise HTTPException(404, detail={"code": "CART_ITEM_NOT_FOUND", "message": "Cart item was not found."})
+    cart_id = item.cart_id
+    db.delete(item)
+    invalidate_confirmations_for_cart(db, user.id, cart_id)
+    db.commit()
+    return cart_summary(db, user)
+
+
+@router.delete("/cart")
+def genie_clear_cart(request: Request, principal=Depends(genie_principal), db: Session = Depends(get_db)) -> dict:
+    _check_origin(request)
+    user, _token = principal
+    cart = find_cart(db, user.id)
+    if cart:
+        invalidate_confirmations_for_cart(db, user.id, cart.id)
+        cart.items.clear()
+        db.commit()
+    return cart_summary(db, user)
+
+
+@router.post("/conversations/{conversation_id}/preview")
+async def genie_preview_order(conversation_id: str, request: Request, principal=Depends(genie_principal), db: Session = Depends(get_db)) -> dict:
+    _check_origin(request)
+    user, token = principal
+    conversation = db.scalar(select(GenieConversation).where(GenieConversation.id == conversation_id, GenieConversation.user_id == user.id).with_for_update())
+    if conversation is None:
+        raise HTTPException(404, detail={"code": "CONVERSATION_NOT_FOUND", "message": "Conversation was not found."})
+    saved_profile = output_profile(user)
+    if not saved_profile.get("delivery_address"):
+        raise HTTPException(422, detail={"code": "DELIVERY_ADDRESS_REQUIRED", "message": "Add a delivery address in Food Preferences before previewing this order."})
+    try:
+        result = await _mcp_call(token, "preview_order", {"delivery_address": saved_profile["delivery_address"]})
+    except Exception as exc:
+        logger.warning("Genie order preview failed (%s)", type(exc).__name__)
+        raise HTTPException(502, detail={"code": "MCP_UNAVAILABLE", "message": "The order service is temporarily unavailable."}) from None
+    if result.get("ok") is not True or result.get("_mcp_error"):
+        error = result.get("error") or {}
+        raise HTTPException(409, detail={"code": error.get("code", "ORDER_PREVIEW_FAILED"), "message": error.get("message", "Could not preview this order.")})
+    operation_id = str(uuid4())
+    pending = {"confirmation_id": result["confirmation_id"], "total": float(result["total"]), "items": result.get("items", []), "restaurant": result.get("restaurant"), "delivery_address": result.get("delivery_address"), "special_instructions": result.get("special_instructions"), "eta": result.get("eta"), "expires_at": result.get("expires_at"), "requires_additional_approval": bool(result.get("requires_additional_approval")), "initial_approved": False, "additional_approved": False}
+    conversation.pending_confirmation = _json_safe(pending)
+    calls = list(conversation.tool_calls or [])
+    calls.append({"id": str(uuid4()), "operation_id": operation_id, "name": "preview_order", "arguments": {"delivery_address": "[saved profile address]"}, "result": _redact_tool_output("preview_order", result), "status": "success", "created_at": _now()})
+    conversation.tool_calls = calls[-MAX_TOOL_RECORDS:]
+    db.commit()
+    return {"ok": True, "pending_order": _safe_pending(pending)}
+
+
+@router.get("/orders")
+def genie_orders(principal=Depends(genie_principal), db: Session = Depends(get_db)) -> dict:
+    user, _token = principal
+    orders = list_orders_for_user(db, user.id)
+    for order in orders:
+        advance_order(db, order)
+    db.commit()
+    return {"items": [{**serialize_order(order), "restaurant": {"id": order.restaurant_id, "name": db.get(Restaurant, order.restaurant_id).name}} for order in orders]}
+
+
+@router.get("/orders/{order_id}")
+async def genie_order_detail(order_id: int, principal=Depends(genie_principal), db: Session = Depends(get_db)) -> dict:
+    _user, token = principal
+    try:
+        result = await _mcp_call(token, "track_order", {"order_id": order_id})
+    except Exception as exc:
+        logger.warning("Genie order tracking failed (%s)", type(exc).__name__)
+        raise HTTPException(502, detail={"code": "MCP_UNAVAILABLE", "message": "The order service is temporarily unavailable."}) from None
+    if result.get("ok") is not True or result.get("_mcp_error"):
+        error = result.get("error") or {}
+        status = 404 if error.get("code") == "ORDER_NOT_FOUND" else 502
+        raise HTTPException(status, detail={"code": error.get("code", "ORDER_LOOKUP_FAILED"), "message": error.get("message", "Could not load this order.")})
+    output = {key: value for key, value in result.items() if key != "_mcp_error"}
+    restaurant_id = output.get("restaurant_id")
+    if restaurant_id:
+        restaurant = db.get(Restaurant, restaurant_id)
+        if restaurant:
+            output["restaurant"] = {"id": restaurant.id, "name": restaurant.name}
+    return output
+
+
+@router.post("/orders/{order_id}/cancel")
+async def genie_cancel_order(order_id: int, request: Request, principal=Depends(genie_principal), db: Session = Depends(get_db)) -> dict:
+    _check_origin(request)
+    _user, token = principal
+    try:
+        result = await _mcp_call(token, "cancel_order", {"order_id": order_id, "reason": "Cancelled by user from My Orders"})
+    except Exception as exc:
+        logger.warning("Genie order cancellation failed (%s)", type(exc).__name__)
+        raise HTTPException(502, detail={"code": "MCP_UNAVAILABLE", "message": "The order service is temporarily unavailable."}) from None
+    if result.get("ok") is not True or result.get("_mcp_error"):
+        error = result.get("error") or {}
+        raise HTTPException(409, detail={"code": error.get("code", "ORDER_CANCELLATION_FAILED"), "message": error.get("message", "This order could not be cancelled.")})
+    output = {key: value for key, value in result.items() if key != "_mcp_error"}
+    restaurant_id = output.get("restaurant_id")
+    if restaurant_id:
+        restaurant = db.get(Restaurant, restaurant_id)
+        if restaurant:
+            output["restaurant"] = {"id": restaurant.id, "name": restaurant.name}
+    return output
+
+
 def _persist_tool(user_id: int, conversation_id: str, record: dict, pending: dict | None = None, *, clear_pending: bool = False) -> None:
     with SessionLocal.begin() as db:
         conversation = db.scalar(select(GenieConversation).where(GenieConversation.id == conversation_id, GenieConversation.user_id == user_id))
@@ -407,7 +559,7 @@ async def get_conversation(conversation_id: str, principal=Depends(genie_princip
     return {**_conversation_out(conversation), "cart": await _mcp_call(token, "view_cart")}
 
 
-async def _groq_events(user_id: int, token: str, conversation_id: str, message: str, profile: dict, *, saved_address: str | None, requested_budget: Decimal | None) -> AsyncIterator[str]:
+async def _groq_events(user_id: int, token: str, conversation_id: str, message: str, profile: dict, *, operation_id: str, saved_address: str | None, requested_budget: Decimal | None) -> AsyncIterator[str]:
     deterministic = __import__("os").environ.get("TWIGGY_EVAL_DETERMINISTIC") == "1"
     if deterministic and settings.app_env.casefold() == "production":
         yield _sse("error", {"message": "The deterministic provider is disabled in production."})
@@ -495,7 +647,7 @@ async def _groq_events(user_id: int, token: str, conversation_id: str, message: 
                         result = address_error if address_error else await _mcp_call(token, name, bound_arguments)
                     else:
                         result = await _mcp_call(token, name, arguments)
-                record = {"id": call_id or str(uuid4()), "name": name or "unknown", "arguments": arguments, "result": _redact_tool_output(name or "", result), "status": "failed" if result.get("ok") is False or result.get("_mcp_error") else "success", "created_at": _now()}
+                record = {"id": call_id or str(uuid4()), "operation_id": operation_id, "name": name or "unknown", "arguments": arguments, "result": _redact_tool_output(name or "", result), "status": "failed" if result.get("ok") is False or result.get("_mcp_error") else "success", "created_at": _now()}
                 assistant_message["tool_calls"].append({"id": record["id"], "type": "function", "function": {"name": record["name"], "arguments": raw_args}})
                 pending = None
                 if name == "preview_order" and result.get("ok") is True and result.get("confirmation_id"):
@@ -517,7 +669,7 @@ async def _groq_events(user_id: int, token: str, conversation_id: str, message: 
             if conversation:
                 conversation.provider_history = _trim_provider_history(messages[1:])
                 user_messages = list(conversation.messages or [])
-                user_messages.append({"role": "assistant", "text": assistant_text or "I could not finish that request. Please try again.", "created_at": _now()})
+                user_messages.append({"role": "assistant", "text": assistant_text or "I could not finish that request. Please try again.", "created_at": _now(), "operation_id": operation_id})
                 conversation.messages = user_messages[-MAX_MESSAGES:]
         yield _sse("done", {"conversation_id": conversation_id})
     except AuthenticationError:
@@ -544,7 +696,8 @@ def chat(conversation_id: str, payload: ChatIn, request: Request, principal=Depe
     messages = list(conversation.messages or [])
     if conversation.pending_confirmation and _cancel_pending_requested(payload.message):
         conversation.pending_confirmation = None
-    messages.append({"role": "user", "text": payload.message, "created_at": _now()})
+    operation_id = str(payload.operation_id)
+    messages.append({"role": "user", "text": payload.message, "created_at": _now(), "operation_id": operation_id})
     conversation.messages = messages[-MAX_MESSAGES:]
     if conversation.title == "New conversation":
         conversation.title = payload.message[:80]
@@ -558,7 +711,7 @@ def chat(conversation_id: str, payload: ChatIn, request: Request, principal=Depe
         conversation.ordering_context = ordering_context
         db.commit()
     return StreamingResponse(
-        _groq_events(user.id, token, conversation_id, payload.message, profile, saved_address=stored_profile["delivery_address"], requested_budget=request_budget),
+        _groq_events(user.id, token, conversation_id, payload.message, profile, operation_id=operation_id, saved_address=stored_profile["delivery_address"], requested_budget=request_budget),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

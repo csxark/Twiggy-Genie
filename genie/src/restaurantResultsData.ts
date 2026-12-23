@@ -1,4 +1,4 @@
-export type ToolCall = { name: string; status: 'success' | 'failed' | 'running'; result?: unknown }
+export type ToolCall = { id?: string; operation_id?: string; name: string; status: 'success' | 'failed' | 'running'; result?: unknown }
 
 export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 
@@ -7,5 +7,6 @@ export function resultFor(call: ToolCall): Record<string, unknown> | null {
 }
 
 export function hasRestaurantSearch(toolCalls: ToolCall[]): boolean {
-  return toolCalls.some((call) => call.name === 'search_restaurants' && call.status === 'success' && resultFor(call) !== null)
+  const latest = [...toolCalls].reverse().find((call) => call.name === 'search_restaurants')
+  return Boolean(latest && latest.status === 'success' && resultFor(latest))
 }

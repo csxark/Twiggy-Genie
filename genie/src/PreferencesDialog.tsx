@@ -3,6 +3,8 @@ import { LoaderCircle, Save, X } from 'lucide-react'
 import { apiUrl } from './api'
 
 type Profile = { user_id: number; email: string; name: string | null; city: string; diet: string; allergens: string[]; default_budget: number | null; delivery_address?: string | null }
+const commonAllergens = [{ label: 'Dairy', value: 'dairy' }, { label: 'Gluten', value: 'gluten' }, { label: 'Soy', value: 'soy' }, { label: 'Peanut', value: 'peanut' }, { label: 'Tree nut', value: 'tree_nut' }, { label: 'Egg', value: 'egg' }, { label: 'Shellfish', value: 'shellfish' }]
+const allergenKey = (value: string) => value.trim().toLowerCase().replace(/\s+/g, '_').replace(/s$/, '')
 
 export default function PreferencesDialog({ profile, onClose, onSaved }: { profile: Profile; onClose: () => void; onSaved: (profile: Profile) => void }) {
   const [form, setForm] = useState({ name: profile.name ?? '', city: profile.city, diet: profile.diet, allergens: profile.allergens.join(', '), budget: profile.default_budget?.toString() ?? '', address: profile.delivery_address ?? '' })
@@ -28,6 +30,13 @@ export default function PreferencesDialog({ profile, onClose, onSaved }: { profi
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save your preferences.') }
     finally { setBusy(false) }
   }
+  function toggleAllergen(value: string, checked: boolean) {
+    const items = form.allergens.split(',').map((item) => item.trim()).filter(Boolean)
+    const matches = items.filter((item) => allergenKey(item) === value)
+    const next = checked ? (matches.length ? items : [...items, value]) : items.filter((item) => allergenKey(item) !== value)
+    setForm({ ...form, allergens: next.join(', ') })
+  }
+  const selectedAllergens = form.allergens.split(',').map(allergenKey)
   return <dialog ref={dialogRef} className="prefs-dialog" aria-labelledby="prefs-title" onCancel={(event) => { event.preventDefault(); closeRef.current() }}>
     <header><div><span className="side-label">YOUR FOOD, YOUR WAY</span><h2 id="prefs-title">Food preferences</h2></div><button className="icon-button" aria-label="Close preferences" onClick={onClose}><X size={18} /></button></header>
     <p className="prefs-copy">Genie uses these details to keep recommendations and cart checks personal.</p>
@@ -35,7 +44,7 @@ export default function PreferencesDialog({ profile, onClose, onSaved }: { profi
       <label>Name<input value={form.name} maxLength={120} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
       <label>City<select value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })}>{['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'].map((city) => <option key={city}>{city}</option>)}</select></label>
       <label>Diet<select value={form.diet} onChange={(event) => setForm({ ...form, diet: event.target.value })}><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">No restriction</option></select></label>
-      <label>Allergens<input value={form.allergens} onChange={(event) => setForm({ ...form, allergens: event.target.value })} placeholder="Peanuts, shellfish…" /><small>Separate allergens with commas.</small></label>
+      <fieldset className="allergen-fieldset"><legend>Allergen restrictions</legend><div className="allergen-options">{commonAllergens.map((allergen) => <label key={allergen.value}><input type="checkbox" checked={selectedAllergens.includes(allergen.value)} onChange={(event) => toggleAllergen(allergen.value, event.target.checked)} /> {allergen.label}</label>)}</div><label className="custom-allergen-label">Other restrictions<input value={form.allergens} onChange={(event) => setForm({ ...form, allergens: event.target.value })} placeholder="Add comma-separated allergens" /></label></fieldset>
       <label>Budget per order<input type="number" min="1" step="1" value={form.budget} onChange={(event) => setForm({ ...form, budget: event.target.value })} placeholder="Optional" /></label>
       <label>Delivery address<input value={form.address} maxLength={1000} onChange={(event) => setForm({ ...form, address: event.target.value })} placeholder="Add a delivery address" /></label>
       {error && <p className="error-text" role="alert">{error}</p>}

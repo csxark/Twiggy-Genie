@@ -99,6 +99,28 @@ def test_genie_menu_explorer_uses_authenticated_mcp_result(client, monkeypatch):
     assert seen == {"name": "get_menu", "arguments": {"restaurant_id": "R001"}}
 
 
+def test_genie_preview_uses_saved_address_and_hides_confirmation_id(client, monkeypatch):
+    signup = client.post("/api/genie/auth/signup", json={"email": "preview-flow@example.com", "password": "correct-horse-battery", "city": "Bengaluru", "delivery_address": "7 Test Lane"})
+    assert signup.status_code == 201
+    conversation = client.post("/api/genie/conversations", json={}).json()
+    seen = {}
+
+    async def fake_mcp_call(token, name, arguments=None, **kwargs):
+        seen.update({"name": name, "arguments": arguments})
+        return {"ok": True, "confirmation_id": "server-only-confirmation", "total": 180, "items": [{"dish_id": "D1", "name": "Dosa", "quantity": 1, "subtotal": 180}], "restaurant": {"id": "R001", "name": "Sample Kitchen"}, "delivery_address": "7 Test Lane", "eta": {"eta_minutes": 25}, "requires_additional_approval": False, "expires_at": "2099-01-01T00:00:00+00:00"}
+
+    monkeypatch.setattr(genie_routes, "_mcp_call", fake_mcp_call)
+    response = client.post(f"/api/genie/conversations/{conversation['id']}/preview")
+    assert response.status_code == 200
+    assert response.json()["pending_order"]["restaurant"]["name"] == "Sample Kitchen"
+    assert "confirmation_id" not in response.json()["pending_order"]
+    assert seen == {"name": "preview_order", "arguments": {"delivery_address": "7 Test Lane"}}
+    with app.state.testing_session_factory() as db:
+        persisted = db.get(GenieConversation, conversation["id"])
+        assert persisted is not None
+        assert persisted.pending_confirmation["confirmation_id"] == "server-only-confirmation"
+
+
 def test_groq_chat_without_key_returns_clear_stream_error(client, monkeypatch):
     monkeypatch.setattr(genie_routes.settings, "groq_api_key", None)
     signup = client.post("/api/genie/auth/signup", json={"email": "missing-groq@example.com", "password": "correct-horse-battery", "city": "Pune"})
@@ -162,12 +184,16 @@ async def test_genie_stream_to_real_mcp_and_separate_high_value_approvals(client
         assert "2501" in chat.text
         assert "place_order" not in chat.text
         conversation = client.get(f"/api/genie/conversations/{conversation_id}").json()
+        ordering_operation = next(row["operation_id"] for row in conversation["messages"] if row.get("role") == "user" and row.get("text", "").startswith("Order a spicy"))
+        assert len(ordering_operation) == 36
+        assert next(row for row in conversation["messages"] if row.get("role") == "assistant" and row.get("operation_id") == ordering_operation)
         assert conversation["pending_order"]["requires_additional_approval"] is True
         assert conversation["pending_order"]["initial_approved"] is False
         assert conversation["cart"]["items"][0]["dish_id"] == "D9001"
         assert "confirmation_id" not in conversation["pending_order"]
         tool_names = [item["name"] for item in conversation["tool_calls"]]
         assert tool_names[:5] == ["search_restaurants", "get_menu", "add_to_cart", "view_cart", "preview_order"]
+        assert all(item["operation_id"] == ordering_operation for item in conversation["tool_calls"][:5])
         menu_record = next(item for item in conversation["tool_calls"] if item["name"] == "get_menu")
         assert [dish["id"] for dish in menu_record["result"]["dishes"]] == ["D9001"]
         with session_factory() as db:
@@ -206,6 +232,20 @@ async def test_genie_stream_to_real_mcp_and_separate_high_value_approvals(client
         assert tracking.status_code == 200 and "Your order is on its way" in tracking.text
         history = client.get(f"/api/genie/conversations/{conversation_id}").json()
         assert any(item["name"] == "track_order" and item["status"] == "success" for item in history["tool_calls"])
+        tracking_operation = next(row["operation_id"] for row in history["messages"] if row.get("role") == "user" and row.get("text") == "Track that order.")
+        assert next(item for item in history["tool_calls"] if item["name"] == "track_order")["operation_id"] == tracking_operation
+
+        assert client.patch("/api/genie/profile", json={"default_budget": 6000}).status_code == 200
+        added = client.post("/api/genie/cart/items", json={"dish_id": "D9001", "quantity": 1})
+        assert added.status_code == 200 and added.json()["items"][0]["quantity"] == 1
+        line_id = added.json()["items"][0]["id"]
+        changed = client.patch(f"/api/genie/cart/items/{line_id}", json={"quantity": 2})
+        assert changed.status_code == 200 and changed.json()["items"][0]["quantity"] == 2
+        removed = client.delete(f"/api/genie/cart/items/{line_id}")
+        assert removed.status_code == 200 and removed.json()["items"] == []
+        client.post("/api/genie/cart/items", json={"dish_id": "D9001", "quantity": 1})
+        cleared = client.delete("/api/genie/cart")
+        assert cleared.status_code == 200 and cleared.json()["items"] == []
     finally:
         mcp_server.should_exit = True
         thread.join(timeout=5)
