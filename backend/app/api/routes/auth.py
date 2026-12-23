@@ -62,8 +62,6 @@ def update_profile(payload: ProfilePatch, user: User = Depends(current_user), db
     profile = db.get(UserProfile, user.id)
     changes = payload.model_dump(exclude_unset=True)
     for key, value in changes.items():
-        if key == "allergens" and value is None:
-            value = []
         setattr(profile, key, value)
     db.commit()
     db.refresh(user)

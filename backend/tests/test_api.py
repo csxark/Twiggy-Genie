@@ -54,7 +54,7 @@ def test_auth_required_and_invalid_eval_city(client):
 
 
 def test_one_restaurant_per_cart_and_quantity_cap(client, auth_headers):
-    client.patch("/api/users/profile", headers=auth_headers, json={"allergens": [], "diet": "nonveg"})
+    client.patch("/api/users/profile", headers=auth_headers, json={"allergens": [], "diet": "nonveg", "default_budget": None})
     assert client.post("/api/cart/items", headers=auth_headers, json={"dish_id": "D0001", "quantity": 99}).status_code == 200
     overflow = client.post("/api/cart/items", headers=auth_headers, json={"dish_id": "D0001", "quantity": 1})
     assert overflow.status_code == 422
@@ -82,10 +82,10 @@ def test_profile_update_and_eval_users_are_distinct(client):
 
 
 def test_restaurant_filters_and_order_cancellation(client, auth_headers):
+    client.patch("/api/users/profile", headers=auth_headers, json={"allergens": []})
     result = client.get("/api/restaurants?city=Bengaluru&cuisine=Indian&min_rating=4.4&is_open=true&sort=rating", headers=auth_headers)
     assert result.status_code == 200
     assert [item["id"] for item in result.json()["items"]] == ["R001"]
-    client.patch("/api/users/profile", headers=auth_headers, json={"allergens": []})
     client.post("/api/cart/items", headers=auth_headers, json={"dish_id": "D0001", "quantity": 1})
     direct_order = client.post("/api/orders", headers=auth_headers, json={"confirmation_id": "x" * 43})
     assert direct_order.status_code == 404

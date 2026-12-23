@@ -38,6 +38,8 @@ def update_item(item_id: int, payload: CartItemPatch, user: User = Depends(curre
         raise HTTPException(409, detail={"code": "RESTAURANT_CLOSED", "message": "Restaurant is closed."})
     item.quantity = payload.quantity
     invalidate_confirmations_for_cart(db, user.id, item.cart_id)
+    # Validate dietary/allergen metadata and the saved total budget before committing the edit.
+    cart_summary(db, user)
     db.commit()
     return cart_summary(db, user)
 

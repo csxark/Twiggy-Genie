@@ -1,4 +1,5 @@
 import math
+import re
 from decimal import Decimal
 
 from sqlalchemy import select, update
@@ -15,6 +16,12 @@ CITY_CENTERS = {
     "Chennai": (13.0827, 80.2707), "Pune": (18.5204, 73.8567),
 }
 VEG_TYPES = {"veg": "veg", "vegetarian": "veg", "egg": "egg", "eggetarian": "egg", "nonveg": "nonveg", "non-veg": "nonveg"}
+ALLERGEN_ALIASES = {
+    "dairy": "dairy", "milk": "dairy", "gluten": "gluten", "wheat": "gluten",
+    "soy": "soy", "soya": "soy", "peanut": "peanut", "groundnut": "peanut",
+    "tree nut": "tree_nut", "tree nuts": "tree_nut", "treenut": "tree_nut", "tree_nut": "tree_nut",
+    "egg": "egg", "shellfish": "shellfish",
+}
 
 
 class CommerceError(Exception):
@@ -22,19 +29,33 @@ class CommerceError(Exception):
         self.code, self.message, self.status_code, self.details = code, message, status_code, details or {}
 
 
+def normalize_allergen(value: str) -> str:
+    words = " ".join(re.findall(r"[a-z0-9]+", value.casefold()))
+    return ALLERGEN_ALIASES.get(words, words.replace(" ", "_"))
+
+
 def normalize_names(values: list[str]) -> set[str]:
-    return {value.strip().casefold() for value in values if value and value.strip()}
+    if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+        raise CommerceError("ALLERGEN_DATA_INVALID", "Allergen metadata is malformed.", 422)
+    return {normalize_allergen(value) for value in values if value.strip()}
 
 
 def validate_diet(profile: UserProfile, dish: Dish) -> None:
-    kind = VEG_TYPES.get(dish.veg_type.casefold(), dish.veg_type.casefold())
+    raw_kind = str(dish.veg_type or "").casefold()
+    kind = VEG_TYPES.get(raw_kind, raw_kind)
     allowed = {"veg": {"veg"}, "jain": {"veg"}, "eggetarian": {"veg", "egg"}, "nonveg": {"veg", "egg", "nonveg"}}
-    if kind not in allowed[profile.diet] or (profile.diet == "jain" and not dish.jain_friendly):
-        raise CommerceError("DIETARY_RESTRICTION", "Dish does not match the user's dietary preference.", 422, {"dish_id": dish.id, "diet": profile.diet})
+    profile_diet = str(profile.diet or "").casefold()
+    if profile_diet not in allowed:
+        raise CommerceError("PROFILE_DIET_INVALID", "The authenticated dietary profile is invalid; update it before ordering.", 422)
+    if kind not in allowed[profile_diet] or (profile_diet == "jain" and not dish.jain_friendly):
+        raise CommerceError("DIETARY_RESTRICTION", "Dish does not match the user's dietary preference.", 422, {"dish_id": dish.id, "diet": profile_diet})
 
 
 def validate_allergens(profile: UserProfile, dish: Dish) -> None:
-    conflicts = sorted(normalize_names(profile.allergens or []) & normalize_names(dish.allergens or []))
+    declared = normalize_names(profile.allergens)
+    if not dish.allergens_known:
+        raise CommerceError("ALLERGEN_INFORMATION_UNKNOWN", "Dish allergen information is incomplete; this dish cannot be added safely.", 422, {"dish_id": dish.id, "allergens": sorted(declared)})
+    conflicts = sorted(declared & normalize_names(dish.allergens))
     if conflicts:
         raise CommerceError("ALLERGEN_CONFLICT", "Dish contains an allergen in the user's profile.", 422, {"dish_id": dish.id, "allergens": conflicts})
 
@@ -84,13 +105,18 @@ def cart_summary(db: Session, user: User) -> dict:
     restaurant = None
     for item in cart.items:
         dish = item.dish
+        validate_diet(profile, dish)
+        validate_allergens(profile, dish)
         subtotal += dish.price * item.quantity
         max_prep = max(max_prep, dish.prep_minutes)
         restaurant = dish.restaurant
         rows.append({"id": item.id, "dish_id": dish.id, "name": dish.name, "quantity": item.quantity, "unit_price": dish.price, "subtotal": dish.price * item.quantity})
     fee = Decimal(settings.delivery_fee).quantize(Decimal("0.01")) if rows else Decimal("0.00")
     eta = delivery_eta(restaurant, profile, max_prep) if restaurant else None
-    return {"id": cart.id, "restaurant": ({"id": restaurant.id, "name": restaurant.name, "is_open": restaurant.is_open} if restaurant else None), "items": rows, "item_subtotal": subtotal, "delivery_fee": fee, "total": subtotal + fee, "eta": eta}
+    total = subtotal + fee
+    if profile.default_budget is not None and total > profile.default_budget:
+        raise CommerceError("BUDGET_EXCEEDED", "Cart total exceeds the user's saved budget.", 422, {"budget": str(profile.default_budget), "total": str(total)})
+    return {"id": cart.id, "restaurant": ({"id": restaurant.id, "name": restaurant.name, "is_open": restaurant.is_open} if restaurant else None), "items": rows, "item_subtotal": subtotal, "delivery_fee": fee, "total": total, "eta": eta}
 
 
 def invalidate_confirmations_for_cart(db: Session, user_id: int, cart_id: int) -> None:

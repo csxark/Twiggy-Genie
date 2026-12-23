@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, false, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -63,6 +63,7 @@ class Dish(Base):
     jain_friendly: Mapped[bool] = mapped_column(Boolean, default=False)
     spice_level: Mapped[int] = mapped_column(Integer, default=1)
     allergens: Mapped[list[str]] = mapped_column(JSON, default=list)
+    allergens_known: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     price: Mapped[Decimal] = mapped_column(Numeric(10, 2))
     prep_minutes: Mapped[int] = mapped_column(Integer)
     rating: Mapped[float] = mapped_column(default=0)
@@ -138,6 +139,7 @@ class GenieConversation(Base):
     messages: Mapped[list[dict]] = mapped_column(JSON, default=list)
     tool_calls: Mapped[list[dict]] = mapped_column(JSON, default=list)
     ordering_context: Mapped[dict] = mapped_column(JSON, default=dict)
+    provider_history: Mapped[list[dict]] = mapped_column(JSON, default=list, server_default="[]")
     pending_confirmation: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     gemini_interaction_id: Mapped[str | None] = mapped_column(String(160))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -7,7 +7,7 @@ from mcp.server.mcpserver import Context, Elicit, Resolve
 from pydantic import BaseModel, Field
 
 from app.services.commerce import CommerceError, serialize_order
-from app.services.confirmation import confirmation_for_approval
+from app.services.confirmation import confirmation_for_approval, requires_additional_approval
 from mcp_server.app.auth import ToolFailure, authenticated_session
 from mcp_server.app.schemas.order import OrderOutput, OrderPreviewOutput
 from mcp_server.app.services.commerce_adapter import cancel_order, place_order, preview_order, track_order
@@ -47,7 +47,7 @@ def register_order_tools(server: MCPServer) -> None:
         try:
             with authenticated_session(ctx) as (db, user):
                 summary = confirmation_for_approval(db, user, confirmation_id)
-                return ConfirmationDetails(ok=True, total=summary["total"], delivery_address=summary["delivery_address"], requires_additional_approval=summary["requires_additional_approval"])
+                return ConfirmationDetails(ok=True, total=summary["total"], delivery_address=summary["delivery_address"], requires_additional_approval=requires_additional_approval(summary["total"]))
         except ToolFailure as exc:
             return ConfirmationDetails(ok=False, error_code=exc.code, error_message=exc.message)
         except CommerceError as exc:

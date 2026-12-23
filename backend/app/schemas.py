@@ -66,7 +66,7 @@ class ProfilePatch(BaseModel):
     @classmethod
     def normalize_allergens(cls, values: list[str] | None) -> list[str] | None:
         if values is None:
-            return None
+            raise ValueError("allergens must be a list; use an empty list to clear declared allergens")
         return sorted({v.strip().casefold() for v in values if v.strip()})
 
 

@@ -1,0 +1,14 @@
+{
+  "price_book": "groq-gpt-oss-120b-2026-12-23",
+  "provider": "GroqCloud",
+  "currency": "USD",
+  "observed_at": "2026-12-23",
+  "source": "https://console.groq.com/docs/model/openai/gpt-oss-120b",
+  "models": {
+    "openai/gpt-oss-120b": {
+      "input_usd_per_million": "0.33",
+      "cached_input_usd_per_million": "0.17",
+      "output_usd_per_million": "0.71"
+    }
+  }
+}

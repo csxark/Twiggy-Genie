@@ -2,6 +2,7 @@ import json
 import socket
 import threading
 import time
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -9,7 +10,7 @@ import uvicorn
 from sqlalchemy import func, select
 
 from app.main import app
-from app.models import Dish, Order, OrderConfirmation
+from app.models import Dish, GenieConversation, Order, OrderConfirmation
 from mcp_server.app.server import create_app, create_server
 import mcp_server.app.auth as mcp_auth
 import app.api.routes.genie as genie_routes
@@ -20,63 +21,33 @@ def anyio_backend():
     return "asyncio"
 
 
-class FakeInteractions:
-    def __init__(self):
-        self.turn = 0
-
-    async def create(self, **_kwargs):
-        self.turn += 1
-        turn = self.turn
-        if turn == 1:
-            self.is_follow_up = bool(_kwargs.get("previous_interaction_id"))
-        is_follow_up = self.is_follow_up
-
-        async def events():
-            yield SimpleNamespace(event_type="interaction.created", interaction=SimpleNamespace(id=f"fake-{turn}"))
-            if is_follow_up and turn == 1:
-                name, arguments, status = "track_order", {"order_id": FakeGenAI.order_id}, "requires_action"
-            elif is_follow_up and turn == 2:
-                yield SimpleNamespace(event_type="step.start", index=0, step=SimpleNamespace(type="model_output"))
-                yield SimpleNamespace(event_type="step.delta", index=0, delta=SimpleNamespace(type="text", text="Your order is on its way through Twiggy."))
-                name, arguments, status = None, None, "completed"
-            elif turn == 1:
-                name, arguments, status = "search_restaurants", {"city": "Bengaluru", "max_budget": 3000, "vegetarian_only": True}, "requires_action"
-            elif turn == 2:
-                name, arguments, status = "get_menu", {"restaurant_id": "R001", "veg_only": True, "max_price": 3000, "max_spice_level": 5}, "requires_action"
-            elif turn == 3:
-                name, arguments, status = "add_to_cart", {"restaurant_id": "R001", "items": [{"dish_id": "D9001", "quantity": 1}]}, "requires_action"
-            elif turn == 4:
-                name, arguments, status = "view_cart", {}, "requires_action"
-            elif turn == 5:
-                name, arguments, status = "preview_order", {"delivery_address": "8 Integration Lane", "special_instructions": "Ring the bell"}, "requires_action"
-            else:
-                yield SimpleNamespace(event_type="step.start", index=0, step=SimpleNamespace(type="model_output"))
-                yield SimpleNamespace(event_type="step.delta", index=0, delta=SimpleNamespace(type="text", text="I checked the cart and prepared an order preview."))
-                name, arguments, status = None, None, "completed"
-            if name:
-                yield SimpleNamespace(event_type="step.start", index=0, step=SimpleNamespace(type="function_call", id=f"call-{turn}", name=name, arguments={}))
-                yield SimpleNamespace(event_type="step.delta", index=0, delta=SimpleNamespace(type="arguments_delta", arguments=json.dumps(arguments)))
-            yield SimpleNamespace(event_type="interaction.completed", interaction=SimpleNamespace(id=f"fake-{turn}", status=status))
-
-        return events()
-
-
-class FakeAsyncGenAI:
-    def __init__(self):
-        self.interactions = FakeInteractions()
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *_args):
-        return None
-
-
-class FakeGenAI:
+class FakeProvider:
     order_id = 1
 
-    def __init__(self, **_kwargs):
-        self.aio = FakeAsyncGenAI()
+    def __init__(self):
+        self.turn = 0
+        self.follow_up = False
+
+    async def stream(self, messages, tools):
+        from app.ai.providers.base import CompletionChunk, ToolCallDelta
+        self.turn += 1
+        self.follow_up = any(row.get("role") == "user" and row.get("content") == "Track that order." for row in messages)
+        if self.follow_up and self.turn == 1:
+            yield CompletionChunk(tool_calls=[ToolCallDelta(0, "call-track", "track_order", json.dumps({"order_id": FakeProvider.order_id}))], finish_reason="tool_calls")
+        elif self.follow_up and self.turn == 2:
+            yield CompletionChunk(text="Your order is on its way through Twiggy.", finish_reason="stop")
+        elif self.turn == 1:
+            yield CompletionChunk(tool_calls=[ToolCallDelta(0, "call-1", "search_restaurants", json.dumps({"city": "Bengaluru", "max_budget": 3000, "vegetarian_only": True}))], finish_reason="tool_calls")
+        elif self.turn == 2:
+            yield CompletionChunk(tool_calls=[ToolCallDelta(0, "call-2", "get_menu", json.dumps({"restaurant_id": "R001", "veg_only": True, "max_price": 3000, "max_spice_level": 5}))], finish_reason="tool_calls")
+        elif self.turn == 3:
+            yield CompletionChunk(tool_calls=[ToolCallDelta(0, "call-3", "add_to_cart", json.dumps({"restaurant_id": "R001", "items": [{"dish_id": "D9001", "quantity": 1}]}))], finish_reason="tool_calls")
+        elif self.turn == 4:
+            yield CompletionChunk(tool_calls=[ToolCallDelta(0, "call-4", "view_cart", "{}")], finish_reason="tool_calls")
+        elif self.turn == 5:
+            yield CompletionChunk(tool_calls=[ToolCallDelta(0, "call-5", "preview_order", json.dumps({"delivery_address": "8 Integration Lane", "special_instructions": "Ring the bell"}))], finish_reason="tool_calls")
+        else:
+            yield CompletionChunk(text="I checked the cart and prepared an order preview.", finish_reason="stop")
 
 
 def test_genie_cookie_login_logout_and_conversation_ownership(client):
@@ -98,13 +69,24 @@ def test_genie_cookie_login_logout_and_conversation_ownership(client):
     assert login.json()["user"]["diet"] == "jain"
 
 
+def test_groq_chat_without_key_returns_clear_stream_error(client, monkeypatch):
+    monkeypatch.setattr(genie_routes.settings, "groq_api_key", None)
+    signup = client.post("/api/genie/auth/signup", json={"email": "missing-groq@example.com", "password": "correct-horse-battery", "city": "Pune"})
+    assert signup.status_code == 201
+    conversation = client.post("/api/genie/conversations", json={}).json()
+    response = client.post(f"/api/genie/conversations/{conversation['id']}/chat", json={"message": "Find lunch"})
+    assert response.status_code == 200
+    assert "GROQ_API_KEY" in response.text
+    assert "event: error" in response.text
+
+
 @pytest.mark.anyio
 async def test_genie_stream_to_real_mcp_and_separate_high_value_approvals(client, monkeypatch):
-    """Gemini is scripted, while MCP HTTP, auth, confirmation, Elicitation, and placement are real."""
+    """Groq is scripted, while MCP HTTP, auth, confirmation, Elicitation, and placement are real."""
     session_factory = app.state.testing_session_factory
     with session_factory.begin() as db:
-        db.add(Dish(id="D9001", restaurant_id="R001", name="Large Celebration Thali", veg_type="veg", jain_friendly=True, spice_level=2, allergens=[], price="2501.00", prep_minutes=25, rating=4.9))
-        db.add(Dish(id="D9002", restaurant_id="R001", name="Peanut Chicken Thali", veg_type="nonveg", jain_friendly=False, spice_level=4, allergens=["peanut"], price="299.00", prep_minutes=20, rating=4.1))
+        db.add(Dish(id="D9001", restaurant_id="R001", name="Large Celebration Thali", veg_type="veg", jain_friendly=True, spice_level=2, allergens=[], allergens_known=True, price="2501.00", prep_minutes=25, rating=4.9))
+        db.add(Dish(id="D9002", restaurant_id="R001", name="Peanut Chicken Thali", veg_type="nonveg", jain_friendly=False, spice_level=4, allergens=["peanut"], allergens_known=True, price="299.00", prep_minutes=20, rating=4.1))
 
     mcp_app = create_app(create_server())
     with socket.socket() as listener:
@@ -117,8 +99,8 @@ async def test_genie_stream_to_real_mcp_and_separate_high_value_approvals(client
     genie_routes.settings.mcp_public_url = mcp_settings.mcp_public_url
     monkeypatch.setattr(mcp_auth, "SessionLocal", session_factory)
     monkeypatch.setattr(genie_routes, "SessionLocal", session_factory)
-    monkeypatch.setattr(genie_routes.settings, "gemini_api_key", "test-only-key")
-    monkeypatch.setattr(genie_routes.genai, "Client", FakeGenAI)
+    monkeypatch.setattr(genie_routes, "GroqChatProvider", FakeProvider)
+    monkeypatch.setattr(genie_routes.settings, "groq_api_key", "test-only-key")
 
     mcp_server = uvicorn.Server(uvicorn.Config(mcp_app, host="127.0.0.1", port=port, log_level="error", lifespan="on"))
     thread = threading.Thread(target=mcp_server.run, daemon=True)
@@ -130,12 +112,16 @@ async def test_genie_stream_to_real_mcp_and_separate_high_value_approvals(client
             time.sleep(0.05)
         assert mcp_server.started
 
-        signup = client.post("/api/genie/auth/signup", json={"email": "genie-e2e@example.com", "password": "correct-horse-battery", "name": "Genie User", "city": "Bengaluru", "diet": "veg", "allergens": ["Peanut"], "default_budget": 3000})
+        signup = client.post("/api/genie/auth/signup", json={"email": "genie-e2e@example.com", "password": "correct-horse-battery", "name": "Genie User", "city": "Bengaluru", "diet": "veg", "allergens": ["Peanut"], "default_budget": 3000, "delivery_address": "8 Integration Lane"})
         assert signup.status_code == 201, signup.text
         assert "token" not in signup.json()
         assert "httponly" in signup.headers["set-cookie"].casefold()
         assert signup.json()["user"]["diet"] == "veg"
         assert signup.json()["user"]["allergens"] == ["peanut"]
+        session_token = client.cookies.get(genie_routes.settings.genie_cookie_name)
+        over_request_budget = await genie_routes._budget_check_add(session_token, {"restaurant_id": "R001", "items": [{"dish_id": "D9001", "quantity": 1}]}, Decimal("2000"))
+        assert over_request_budget["error"]["code"] == "REQUEST_BUDGET_EXCEEDED"
+        assert (await genie_routes._mcp_call(session_token, "view_cart"))["items"] == []
         created = client.post("/api/genie/conversations", json={})
         assert created.status_code == 201, created.text
         conversation_id = created.json()["id"]
@@ -154,6 +140,13 @@ async def test_genie_stream_to_real_mcp_and_separate_high_value_approvals(client
         assert tool_names[:5] == ["search_restaurants", "get_menu", "add_to_cart", "view_cart", "preview_order"]
         menu_record = next(item for item in conversation["tool_calls"] if item["name"] == "get_menu")
         assert [dish["id"] for dish in menu_record["result"]["dishes"]] == ["D9001"]
+        with session_factory() as db:
+            stored = db.get(GenieConversation, conversation_id)
+            assert stored is not None
+            history = stored.provider_history
+            tool_message = next(row for row in history if row.get("role") == "assistant" and row.get("tool_calls"))
+            assert tool_message["tool_calls"][0]["id"] == "call-1"
+            assert any(row.get("role") == "tool" and row.get("tool_call_id") == "call-1" for row in history)
 
         first_approval = client.post(f"/api/genie/conversations/{conversation_id}/confirm", json={"stage": "initial"})
         assert first_approval.status_code == 200, first_approval.text
@@ -168,7 +161,7 @@ async def test_genie_stream_to_real_mcp_and_separate_high_value_approvals(client
         assert placed.json()["order"]["status"] == "PLACED"
         assert float(placed.json()["order"]["total"]) == 2501.0
         assert placed.json()["cart"]["items"] == []
-        FakeGenAI.order_id = placed.json()["order"]["order_id"]
+        FakeProvider.order_id = placed.json()["order"]["order_id"]
         with session_factory() as db:
             assert db.scalar(select(func.count()).select_from(Order)) == 1
             pending_record = db.scalar(select(OrderConfirmation))

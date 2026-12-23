@@ -16,6 +16,10 @@ from app.services.commerce import CommerceError, cart_summary, profile_for, vali
 HIGH_VALUE_THRESHOLD = Decimal("2000.00")
 
 
+def requires_additional_approval(total: Decimal) -> bool:
+    return Decimal(str(total)) > HIGH_VALUE_THRESHOLD
+
+
 class ConfirmationError(CommerceError):
     pass
 
@@ -113,7 +117,7 @@ def create_order_preview(
         "special_instructions": special_instructions,
         "eta": summary["eta"],
         "expires_at": expires_at,
-        "requires_additional_approval": summary["total"] > HIGH_VALUE_THRESHOLD,
+        "requires_additional_approval": requires_additional_approval(summary["total"]),
     }
 
 
@@ -128,7 +132,7 @@ def confirmation_for_approval(db: Session, user: User, confirmation_id: str) -> 
     summary, _ = _validate_cart(db, user, cart)
     if _snapshot(cart, summary, confirmation.delivery_address, confirmation.special_instructions) != confirmation.snapshot_hash:
         raise ConfirmationError("CONFIRMATION_CART_CHANGED", "Cart or pricing changed after this preview.", 409)
-    return {"total": confirmation.total, "delivery_address": confirmation.delivery_address, "expires_at": confirmation.expires_at, "requires_additional_approval": confirmation.total > HIGH_VALUE_THRESHOLD}
+    return {"total": confirmation.total, "delivery_address": confirmation.delivery_address, "expires_at": confirmation.expires_at, "requires_additional_approval": requires_additional_approval(confirmation.total)}
 
 
 def _validate_state(confirmation: OrderConfirmation) -> None:
@@ -168,12 +172,12 @@ def place_confirmed_order(
     summary, _profile = _validate_cart(db, user, cart)
     if _snapshot(cart, summary, confirmation.delivery_address, confirmation.special_instructions) != confirmation.snapshot_hash or summary["total"] != confirmation.total:
         raise ConfirmationError("CONFIRMATION_CART_CHANGED", "Cart contents or pricing changed after this preview.", 409)
-    if summary["total"] > HIGH_VALUE_THRESHOLD and not additional_high_value_approval:
+    if requires_additional_approval(summary["total"]) and not additional_high_value_approval:
         raise ConfirmationError("ADDITIONAL_APPROVAL_REQUIRED", "Orders above ₹2,000 require a second explicit user approval.", 409)
 
     now = utcnow()
     confirmation.approved_at = now
-    if summary["total"] > HIGH_VALUE_THRESHOLD:
+    if requires_additional_approval(summary["total"]):
         confirmation.high_value_approved_at = now
     consumed = db.execute(
         update(OrderConfirmation)

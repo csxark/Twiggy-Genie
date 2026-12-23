@@ -26,7 +26,7 @@ Interactive OpenAPI documentation is at `/docs`; health check is `/health`.
 
 ## Genie BFF
 
-The React client uses the `/api/genie` routes for cookie-based login/signup, profile lookup, conversations, streamed Gemini chat, and explicit order confirmation. The backend keeps the Twiggy JWT in an HTTP-only cookie, forwards it to MCP for the current user's tool calls, and stores conversation state in `GenieConversation`. Configure `GEMINI_API_KEY`, `GEMINI_MODEL`, `MCP_PUBLIC_URL`, and (for production) `GENIE_ALLOWED_ORIGINS`; see the repository [README](../README.md) for the full startup flow.
+The React client uses the `/api/genie` routes for cookie-based login/signup, profile lookup, conversations, streamed Groq GPT-OSS chat, and explicit order confirmation. The backend keeps the Twiggy JWT in an HTTP-only cookie, forwards it to MCP for the current user's tool calls, and stores conversation state in `GenieConversation`. Configure `GROQ_API_KEY`, `GROQ_BASE_URL`, `GROQ_MODEL`, `GROQ_TIMEOUT_SECONDS`, `GROQ_MAX_RETRIES`, `GROQ_MAX_TOKENS`, `GROQ_MAX_TOOL_ITERATIONS`, and `MCP_PUBLIC_URL`, and (for production) `GENIE_ALLOWED_ORIGINS`; see the repository [README](../README.md) for the full startup flow.
 
 ## Dataset
 

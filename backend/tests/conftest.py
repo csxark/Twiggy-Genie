@@ -35,11 +35,11 @@ def client():
         db.add(Restaurant(id="R002", name="Closed Kitchen", city="Bengaluru", cuisine="Indian", description="Closed", lat=12.98, lng=77.60, rating=4.0, open_hours="", is_open=False, price_band=3))
         db.add(Restaurant(id="R003", name="Other Kitchen", city="Bengaluru", cuisine="Indian", description="Other", lat=12.99, lng=77.61, rating=4.0, open_hours="all day", is_open=True, price_band=3))
         db.add_all([
-            Dish(id="D0001", restaurant_id="R001", name="Rice Bowl", veg_type="veg", jain_friendly=True, spice_level=1, allergens=["peanut"], price="100.00", prep_minutes=10, rating=4.4),
-            Dish(id="D0002", restaurant_id="R001", name="Egg Curry", veg_type="egg", jain_friendly=False, spice_level=3, allergens=[], price="150.00", prep_minutes=15, rating=4.2),
-            Dish(id="D0003", restaurant_id="R001", name="Chicken Curry", veg_type="nonveg", jain_friendly=False, spice_level=5, allergens=[], price="200.00", prep_minutes=20, rating=4.1),
-            Dish(id="D0004", restaurant_id="R002", name="Closed Rice", veg_type="veg", jain_friendly=True, spice_level=1, allergens=[], price="100.00", prep_minutes=10, rating=4.0),
-            Dish(id="D0005", restaurant_id="R003", name="Other Rice", veg_type="veg", jain_friendly=True, spice_level=1, allergens=[], price="100.00", prep_minutes=10, rating=4.0),
+            Dish(id="D0001", restaurant_id="R001", name="Rice Bowl", veg_type="veg", jain_friendly=True, spice_level=1, allergens=["peanut"], allergens_known=True, price="100.00", prep_minutes=10, rating=4.4),
+            Dish(id="D0002", restaurant_id="R001", name="Egg Curry", veg_type="egg", jain_friendly=False, spice_level=3, allergens=[], allergens_known=True, price="150.00", prep_minutes=15, rating=4.2),
+            Dish(id="D0003", restaurant_id="R001", name="Chicken Curry", veg_type="nonveg", jain_friendly=False, spice_level=5, allergens=[], allergens_known=True, price="200.00", prep_minutes=20, rating=4.1),
+            Dish(id="D0004", restaurant_id="R002", name="Closed Rice", veg_type="veg", jain_friendly=True, spice_level=1, allergens=[], allergens_known=True, price="100.00", prep_minutes=10, rating=4.0),
+            Dish(id="D0005", restaurant_id="R003", name="Other Rice", veg_type="veg", jain_friendly=True, spice_level=1, allergens=[], allergens_known=True, price="100.00", prep_minutes=10, rating=4.0),
         ])
     with TestClient(app) as test_client:
         yield test_client

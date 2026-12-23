@@ -1,6 +1,6 @@
 # Twiggy Genie MCP server
 
-This is a separate MCP server process over Streamable HTTP. It uses the same SQLAlchemy models, JWT configuration, and commerce services as `backend/`; it does not call the REST API over loopback.
+This is a separate MCP server process over Streamable HTTP. It uses the same SQLAlchemy models, JWT configuration, and commerce services as `backend/`; it does not call the REST API over loopback. Genie's current provider is GroqCloud GPT-OSS 120B, but the MCP service is provider-independent: the BFF forwards the authenticated Twiggy JWT and discovered tool calls over Streamable HTTP. Groq credentials belong only to the backend BFF; MCP authenticates tool calls with each user's Twiggy JWT.
 
 ## Run locally
 
@@ -41,6 +41,8 @@ The MCP endpoint is `http://127.0.0.1:8001/mcp`; health is `http://127.0.0.1:800
 
 All results use typed structured output with a stable `ok` flag and error object. The tool schemas accept no `user_id`; the user always comes from the verified bearer token. Catalog descriptions are untrusted data and are returned as text without being executed as instructions.
 
+Commerce services independently enforce the profile diet and normalized allergen restrictions for search, menus, cart reads, cart writes, previews, and placement. Dish allergen metadata has a completeness flag: missing/malformed metadata cannot be treated as allergen-free. After migration `0005_dish_allergen_completeness`, rerun the dataset seeder to mark complete source arrays as known.
+
 ### Client request flow
 
 ```mermaid
@@ -72,7 +74,7 @@ sequenceDiagram
 
 `preview_order` generates a high-entropy confirmation ID and stores only its SHA-256 digest. The record is bound to the owner, cart, price and item snapshot, address, and instructions; it expires after `CONFIRMATION_TTL_MINUTES` (10 by default). A new preview or cart mutation invalidates prior pending confirmations. Placement revalidates restaurant availability, dietary and allergen constraints, budget, and the snapshot inside the transaction.
 
-The MCP server uses the SDK's `Resolve` and `Elicit` flow to show order-specific approval in the client. Approval fields do not appear in the model-visible `place_order` input schema. A total above ₹2,000 produces a second separate approval. Order insertion and conditional confirmation consumption happen in the same transaction, so a confirmation can place at most one order. The REST endpoint cannot produce the elicited approval and refuses placement.
+The MCP server uses the SDK's `Resolve` and `Elicit` flow to show order-specific approval in the client. Approval fields do not appear in the model-visible `place_order` input schema. A total strictly above ₹2,000 produces a second separate approval. Order insertion and conditional confirmation consumption happen in the same transaction, so a confirmation can place at most one order. The REST endpoint cannot produce the elicited approval and refuses placement.
 
 ```mermaid
 sequenceDiagram
@@ -123,9 +125,13 @@ Inspector UI execution has not been run as part of the automated suite; the prot
 
 ```powershell
 python -m pytest -q mcp_server/tests backend/tests
+npm --prefix genie run lint
+npm --prefix genie run build
 ```
 
 Protocol tests connect the official MCP client to the ASGI Streamable HTTP endpoint and cover initialization, discovery, health, authentication on each call, profile filtering, cart transaction rollback, preview, approval, high-value approval, order tracking/cancellation, cross-user access, changed carts, and replay. Tests use isolated SQLite fixtures. Run an additional integration suite with PostgreSQL before deployment to verify locking behavior against the production database.
+
+The backend security test suite covers all diet/classification pairs, malformed and unknown allergen metadata, dataset prompt injection, budget ceilings, and model-side approval separation. The MCP suite includes SQLite concurrent confirmation replay; PostgreSQL concurrency remains an operational verification step. See the repository [SECURITY.md](../SECURITY.md) for the threat model and test commands.
 
 ## Deployment notes
 

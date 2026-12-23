@@ -15,7 +15,7 @@ from app.models import Dish, IntentSample, Restaurant
 
 CITIES = {"Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"}
 RESTAURANT_FIELDS = {"id", "name", "city", "cuisine", "description", "lat", "lng", "rating", "open_hours", "is_open", "price_band"}
-DISH_FIELDS = {"id", "restaurant_id", "name", "veg_type", "jain_friendly", "spice_level", "allergens", "price", "prep_minutes", "rating"}
+DISH_FIELDS = {"id", "restaurant_id", "name", "veg_type", "jain_friendly", "spice_level", "price", "prep_minutes", "rating"}
 
 
 def records(path: Path, kind: str) -> list[dict]:
@@ -54,8 +54,9 @@ def string_array(value) -> list[str]:
             if isinstance(parsed, list):
                 return [str(item).strip().casefold() for item in parsed if str(item).strip()]
         except json.JSONDecodeError:
-            pass
-        return [item.strip().casefold() for item in value.replace(";", ",").split(",") if item.strip()]
+            if "," in value or ";" in value:
+                return [item.strip().casefold() for item in value.replace(";", ",").split(",") if item.strip()]
+            raise ValueError("allergens must be a JSON array or delimited list")
     raise ValueError(f"expected allergen array, got {type(value).__name__}")
 
 
@@ -99,7 +100,9 @@ def normalize(path: Path) -> tuple[list[dict], list[dict], list[dict], list[str]
             errors.append(f"dish row {index}: missing fields {sorted(missing)}")
             continue
         try:
-            item = {**row, "id": str(row["id"]), "restaurant_id": str(row["restaurant_id"]), "veg_type": str(row["veg_type"]), "jain_friendly": boolean(row["jain_friendly"]), "spice_level": int(row["spice_level"]), "allergens": string_array(row["allergens"]), "price": Decimal(str(row["price"])), "prep_minutes": int(row["prep_minutes"]), "rating": float(row["rating"])}
+            raw_allergens = row.get("allergens")
+            known_allergens = isinstance(raw_allergens, list) or (isinstance(raw_allergens, str) and bool(raw_allergens.strip()))
+            item = {**row, "id": str(row["id"]), "restaurant_id": str(row["restaurant_id"]), "veg_type": str(row["veg_type"]), "jain_friendly": boolean(row["jain_friendly"]), "spice_level": int(row["spice_level"]), "allergens": string_array(raw_allergens), "allergens_known": known_allergens, "price": Decimal(str(row["price"])), "prep_minutes": int(row["prep_minutes"]), "rating": float(row["rating"])}
             if item["id"] in dish_ids:
                 raise ValueError(f"duplicate dish ID {item['id']}")
             if item["restaurant_id"] not in restaurant_ids:
@@ -161,7 +164,10 @@ def seed(path: Path) -> dict:
                 result["restaurants_imported"] += 1
         db.flush()
         for values in dishes:
-            if db.get(Dish, values["id"]):
+            existing = db.get(Dish, values["id"])
+            if existing:
+                existing.allergens = values["allergens"]
+                existing.allergens_known = values["allergens_known"]
                 result["dishes_skipped"] += 1
             else:
                 db.add(Dish(**values))
