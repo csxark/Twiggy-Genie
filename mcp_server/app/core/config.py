@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -7,7 +9,7 @@ class MCPSettings(BaseSettings):
     mcp_max_sessions: int = 10000
     mcp_session_idle_timeout: float = 1800
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=Path(__file__).resolve().parents[3] / ".env", env_file_encoding="utf-8", extra="ignore")
 
     @property
     def allowed_hosts(self) -> list[str]:

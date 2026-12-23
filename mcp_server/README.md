@@ -4,16 +4,16 @@ This is a separate MCP server process over Streamable HTTP. It uses the same SQL
 
 ## Run locally
 
-Use Python 3.12+. Start from the repository root so both settings modules read the same `.env`:
+Use Python 3.12+. Start from the repository root; API and MCP load the same root `.env`, regardless of process working directory:
 
 ```powershell
 py -3.12 -m venv .venv-mcp
 .\.venv-mcp\Scripts\Activate.ps1
 python -m pip install -r backend/requirements.txt -r mcp_server/requirements.txt
-Copy-Item mcp_server/.env.example .env
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Set `DATABASE_URL` and `JWT_SECRET` to the same values used by the API. When using PostgreSQL, apply migrations from the backend first:
+Set the shared `DATABASE_URL` and `JWT_SECRET` in the repo-root `.env`. The MCP server and API use the same Neon database. Apply migrations with the direct URL first:
 
 ```powershell
 Push-Location backend
@@ -22,7 +22,7 @@ Pop-Location
 python -m uvicorn mcp_server.app.main:app --host 127.0.0.1 --port 8001
 ```
 
-The MCP endpoint is `http://127.0.0.1:8001/mcp`; health is `http://127.0.0.1:8001/health`. Connect a client using the current user's Twiggy bearer token in the `Authorization: Bearer <token>` header. Configure `MCP_PUBLIC_URL` to the externally reachable `/mcp` URL. Add the deployment's exact host and port to `MCP_ALLOWED_HOSTS`; place TLS at the public ingress or reverse proxy.
+The MCP endpoint is `http://127.0.0.1:8001/mcp`; `/health` checks the process and `/ready` checks database connectivity. Connect a client using the current user's Twiggy bearer token in the `Authorization: Bearer <token>` header. Configure `MCP_PUBLIC_URL` to the externally reachable `/mcp` URL. Add the deployment's exact host and port to `MCP_ALLOWED_HOSTS`; place TLS at the public ingress or reverse proxy.
 
 `APP_ENV=production` requires a JWT secret of at least 32 characters. If `JWT_ISSUER` or `JWT_AUDIENCE` is configured, the API and MCP process must share those values and existing tokens must carry matching claims. The server validates the bearer token and active user independently on each protected tool call. MCP session IDs do not identify users.
 

@@ -69,6 +69,20 @@ def test_genie_cookie_login_logout_and_conversation_ownership(client):
     assert login.json()["user"]["diet"] == "jain"
 
 
+def test_genie_profile_preferences_are_editable_through_cookie_session(client):
+    signup = client.post("/api/genie/auth/signup", json={"email": "profile-genie@example.com", "password": "correct-horse-battery", "city": "Bengaluru"})
+    assert signup.status_code == 201
+    rejected = client.patch("/api/genie/profile", json={"city": "Delhi"}, headers={"Origin": "https://not-allowed.example"})
+    assert rejected.status_code == 403
+    response = client.patch("/api/genie/profile", json={"city": "Pune", "diet": "jain", "allergens": ["Peanut", "sesame"], "default_budget": 850, "delivery_address": "12 Garden Road"})
+    assert response.status_code == 200
+    assert response.json()["city"] == "Pune"
+    assert response.json()["diet"] == "jain"
+    assert response.json()["allergens"] == ["peanut", "sesame"]
+    assert float(response.json()["default_budget"]) == 850
+    assert response.json()["delivery_address"] == "12 Garden Road"
+
+
 def test_groq_chat_without_key_returns_clear_stream_error(client, monkeypatch):
     monkeypatch.setattr(genie_routes.settings, "groq_api_key", None)
     signup = client.post("/api/genie/auth/signup", json={"email": "missing-groq@example.com", "password": "correct-horse-battery", "city": "Pune"})

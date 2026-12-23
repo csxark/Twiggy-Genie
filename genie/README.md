@@ -1,32 +1,21 @@
-# React + TypeScript + Vite
+# Twiggy Genie frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React, TypeScript and Vite client for the Twiggy Genie landing page and authenticated ordering experience.
 
-Currently, two official plugins are available:
+## Local development
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+From the repository root, start FastAPI on port 8000, then run:
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```powershell
+npm --prefix genie install
+npm --prefix genie run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Vite proxies `/api` to `http://127.0.0.1:8000`. Copy `genie/.env.example` to `genie/.env` only when you need to override the proxy target or use a separately hosted API. `VITE_API_BASE_URL` is a public API origin only; never place database, JWT or Groq secrets in frontend variables.
+
+The landing page previews the seeded menu; sign in to use the personalized API-backed chat. The BFF owns authentication, persisted conversations, MCP calls, cart state and explicit order confirmation. Food preferences are editable from the signed-in profile controls.
+
+```powershell
+npm --prefix genie run lint
+npm --prefix genie run build
+```

@@ -2,11 +2,17 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.encoders import jsonable_encoder
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from app.api.routes import auth, cart, genie, orders, restaurants
+from app.core.config import settings
 from app.services.commerce import CommerceError
+from app.db.session import engine
 
 app = FastAPI(title="Twiggy Commerce API", version="0.1.0")
+_cors_origins = [item.strip() for item in settings.genie_allowed_origins.split(",") if item.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=_cors_origins, allow_credentials=True, allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"], allow_headers=["Authorization", "Content-Type", "X-Requested-With"])
 
 
 @app.exception_handler(CommerceError)
@@ -31,6 +37,16 @@ async def http_error_handler(request: Request, exc: HTTPException) -> JSONRespon
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/ready")
+def ready() -> dict[str, str]:
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except Exception:
+        raise HTTPException(status_code=503, detail={"code": "DATABASE_UNAVAILABLE", "message": "The service is not ready."}) from None
+    return {"status": "ready", "database": "available"}
 
 
 for route in (auth.router, restaurants.router, cart.router, orders.router, genie.router):

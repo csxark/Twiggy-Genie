@@ -3,7 +3,9 @@ from starlette.responses import JSONResponse
 
 from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from sqlalchemy import text
 
+from app.db.session import engine
 from mcp_server.app.core.config import settings
 from mcp_server.app.tools import register_tools
 
@@ -14,6 +16,15 @@ def create_server() -> MCPServer:
     @instance.custom_route("/health", methods=["GET"])
     async def health(request: Request) -> JSONResponse:
         return JSONResponse({"status": "ok", "service": "twiggy-mcp", "transport": "streamable-http"})
+
+    @instance.custom_route("/ready", methods=["GET"])
+    async def ready(request: Request) -> JSONResponse:
+        try:
+            with engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+        except Exception:
+            return JSONResponse({"status": "not-ready", "code": "DATABASE_UNAVAILABLE"}, status_code=503)
+        return JSONResponse({"status": "ready", "database": "available"})
 
     return instance
 

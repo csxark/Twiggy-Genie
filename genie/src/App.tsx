@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowDown, ArrowUp, Check, CheckCircle2, ChefHat, Clock3, Compass,
-  LoaderCircle, LogOut, MessageCircle, Plus, ShieldCheck, ShoppingBag,
+  ArrowDown, ArrowLeft, ArrowUp, Check, CheckCircle2, ChefHat, Clock3, Compass,
+  LoaderCircle, LogOut, MessageCircle, Plus, Settings2, ShieldCheck, ShoppingBag,
   Sparkles, Utensils, X,
 } from 'lucide-react'
+import LandingPage from './LandingPage'
+import PreferencesDialog from './PreferencesDialog'
+import { apiUrl } from './api'
 
-type Profile = { user_id: number; email: string; name: string | null; city: string; diet: string; allergens: string[]; default_budget: number | null }
+type Profile = { user_id: number; email: string; name: string | null; city: string; diet: string; allergens: string[]; default_budget: number | null; delivery_address?: string | null }
 type ChatMessage = { role: 'assistant' | 'user'; text: string; created_at: string }
 type ToolCall = { name: string; status: 'success' | 'failed' | 'running'; summary: string; created_at?: string }
 type CartLine = { id?: number; dish_id: string; name: string; quantity: number; unit_price: number; subtotal: number }
@@ -21,7 +24,7 @@ const starters = [
 ]
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { credentials: 'same-origin', ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) } })
+  const response = await fetch(apiUrl(url), { credentials: 'include', ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) } })
   if (!response.ok) {
     const body = await response.json().catch(() => ({}))
     throw new Error(body?.detail?.message ?? body?.error?.message ?? `Request failed (${response.status})`)
@@ -32,6 +35,9 @@ const money = (value: number | string | undefined) => `₹${Number(value ?? 0).t
 
 export default function App() {
   const [profile, setProfile] = useState<Profile | null>(null)
+  const [showAuth, setShowAuth] = useState(false)
+  const [showPreferences, setShowPreferences] = useState(false)
+  const [cartOpen, setCartOpen] = useState(false)
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [cart, setCart] = useState<Cart | null>(null)
@@ -99,7 +105,7 @@ export default function App() {
     setDraft(''); setError(''); setToolActivity([]); setLiveText(''); setStreaming(true)
     setConversation((current) => current ? { ...current, messages: [...current.messages, { role: 'user', text: trimmed, created_at: new Date().toISOString() }] } : current)
     try {
-      const response = await fetch(`/api/genie/conversations/${conversation.id}/chat`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: trimmed }) })
+      const response = await fetch(apiUrl(`/api/genie/conversations/${conversation.id}/chat`), { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: trimmed }) })
       if (!response.ok || !response.body) {
         const body = await response.json().catch(() => ({}))
         throw new Error(body?.detail?.message ?? 'Genie could not start this response.')
@@ -147,7 +153,10 @@ export default function App() {
     finally { setConfirmBusy(false) }
   }
 
+  if (!profile && !showAuth) return <LandingPage onStart={() => setShowAuth(true)} />
+
   if (!profile) return <main className="auth-shell"><div className="auth-card">
+    <button className="auth-back" onClick={() => { setShowAuth(false); setError('') }}><ArrowLeft size={14} /> Back to Twiggy Genie</button>
     <div className="brand-mark"><ChefHat size={26} /></div><div className="eyebrow">TWIGGY GENIE</div>
     <h1>{authMode === 'login' ? 'Welcome back.' : 'Let’s get you set up.'}</h1><p className="muted">Your neighborhood food, found by conversation.</p>
     <form onSubmit={signIn} className="auth-form">
@@ -171,11 +180,11 @@ export default function App() {
       <button className="new-chat" onClick={newConversation}><Plus size={17} /> New conversation</button>
       <div className="side-label">RECENT</div>
       <nav className="conversation-list">{conversations.map((item) => <button key={item.id} className={`conversation-link ${conversation?.id === item.id ? 'active' : ''}`} onClick={async () => { await refreshConversation(item.id); setToolActivity([]) }}><MessageCircle size={15} /><span>{item.title || 'Food plans'}</span></button>)}</nav>
-      <div className="sidebar-bottom"><div className="profile-mini"><div className="avatar">{(profile.name || profile.email).slice(0, 1).toUpperCase()}</div><div><strong>{profile.name || 'Food explorer'}</strong><small>{profile.city} · {profile.diet}</small></div><button className="icon-button" title="Sign out" onClick={signOut}><LogOut size={16} /></button></div></div>
+      <div className="sidebar-bottom"><div className="profile-mini"><div className="avatar">{(profile.name || profile.email).slice(0, 1).toUpperCase()}</div><div><strong>{profile.name || 'Food explorer'}</strong><small>{profile.city} · {profile.diet}</small></div><button className="icon-button" title="Food preferences" aria-label="Food preferences" onClick={() => setShowPreferences(true)}><Settings2 size={15} /></button><button className="icon-button" title="Sign out" aria-label="Sign out" onClick={signOut}><LogOut size={16} /></button></div></div>
     </aside>
 
     <section className="chat-column">
-      <header className="topbar"><div className="mobile-brand"><ChefHat size={19} /> Twiggy Genie</div><div className="profile-pill"><span className="online-dot" /> Profile active <span className="pill-divider">·</span> {profile.city}</div></header>
+      <header className="topbar"><div className="mobile-brand"><ChefHat size={19} /> Twiggy Genie</div><div className="topbar-actions"><div className="profile-pill"><span className="online-dot" /> Profile active <span className="pill-divider">·</span> {profile.city}</div><button className="topbar-icon" aria-label="Food preferences" title="Food preferences" onClick={() => setShowPreferences(true)}><Settings2 size={16} /></button><button className="mobile-cart-button" aria-label="Open cart" onClick={() => setCartOpen(true)}><ShoppingBag size={16} /><span>{cart?.items?.length ?? 0}</span></button></div></header>
       <div className="chat-scroll"><div className="chat-content">
         <div className="welcome-overline"><Sparkles size={14} /> YOUR PERSONAL FOOD FINDER</div><h1>Good food, <span>good mood.</span></h1><p className="welcome-copy">Tell me what sounds good. I’ll find something that works for you.</p>
         {(!conversation?.messages?.some((message) => message.role === 'user')) && <div className="starter-grid">{starters.map(({ icon: Icon, title, text }) => <button className="starter-card" key={title} onClick={() => void sendMessage(text)}><span className="starter-icon"><Icon size={17} /></span><span><strong>{title}</strong><small>{text}</small></span><ArrowUp size={15} className="starter-arrow" /></button>)}</div>}
@@ -194,8 +203,9 @@ export default function App() {
       <div className="composer-wrap"><form className="composer" onSubmit={(event) => { event.preventDefault(); void sendMessage(draft) }}><textarea rows={1} value={draft} disabled={streaming} onChange={(e) => setDraft(e.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(draft) } }} placeholder="Tell Genie what you’re craving…" /><button className="send-button" type="submit" disabled={streaming || !draft.trim()} aria-label="Send message">{streaming ? <LoaderCircle size={17} className="spin" /> : <ArrowUp size={18} />}</button></form><div className="composer-foot"><span><ShieldCheck size={13} /> Your profile’s dietary needs stay protected</span><span>Enter to send · Shift + Enter for a new line</span></div></div>
     </section>
 
-    <aside className="cart-column">
-      <div className="cart-header"><div><span className="side-label">YOUR ORDER</span><h2>Cart <span className="cart-count">{cart?.items?.length ?? 0}</span></h2></div><div className="cart-header-icon"><ShoppingBag size={19} /></div></div>
+    {cartOpen && <button className="cart-drawer-scrim" aria-label="Close cart" onClick={() => setCartOpen(false)} />}
+    <aside className={`cart-column ${cartOpen ? 'open' : ''}`}>
+      <div className="cart-header"><div><span className="side-label">YOUR ORDER</span><h2>Cart <span className="cart-count">{cart?.items?.length ?? 0}</span></h2></div><div className="cart-header-actions">{cartOpen && <button className="icon-button cart-close" aria-label="Close cart" onClick={() => setCartOpen(false)}><X size={17} /></button>}<div className="cart-header-icon"><ShoppingBag size={19} /></div></div></div>
       <div className="cart-scroll">
         {cart?.items?.length ? <>
           {cart.restaurant?.name && <div className="restaurant-label"><ChefHat size={15} /><span>{cart.restaurant.name}</span><span className="restaurant-open"><i /> Active</span></div>}
@@ -207,6 +217,7 @@ export default function App() {
       </div>
       <div className="cart-footer"><span>NEED A HAND?</span><p>Genie checks every item against your saved preferences.</p><div className="powered"><span className="powered-dot" /> Powered by Twiggy</div></div>
     </aside>
+    {showPreferences && <PreferencesDialog profile={profile} onClose={() => setShowPreferences(false)} onSaved={(saved) => { setProfile(saved); setShowPreferences(false) }} />}
   </main>
 }
 

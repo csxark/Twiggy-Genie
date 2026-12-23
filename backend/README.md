@@ -4,29 +4,26 @@ The backend provides the REST API and the shared data and commerce services used
 
 ## Requirements and setup
 
-Python 3.12+ is recommended. PostgreSQL 16 is the deployment database; SQLite is supported for local smoke tests.
+Python 3.12+ is recommended. PostgreSQL is the shared runtime database; SQLite remains supported for isolated tests.
 
 ```powershell
-cd backend
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-Copy-Item .env.example .env
-docker compose up -d postgres
+py -3.12 -m venv .venv-genie
+.\.venv-genie\Scripts\Activate.ps1
+python -m pip install -r backend/requirements.txt
 ```
 
-Set a local `POSTGRES_PASSWORD` and unique `JWT_SECRET` in `.env` before deployment. Keep the database URL password in sync. Apply schema migrations and start the API:
+Configure the shared ignored repo-root `.env`; `DATABASE_URL` is pooled for requests and `DATABASE_URL_UNPOOLED` is direct for Alembic. Do not copy `backend/.env.example` over the shared file. Apply migrations and start the API from the repo root:
 
 ```powershell
-alembic upgrade head
-uvicorn app.main:app --reload
+python -m alembic -c backend/alembic.ini upgrade head
+python -m uvicorn app.main:app --app-dir backend --reload
 ```
 
-Interactive OpenAPI documentation is at `/docs`; health check is `/health`.
+Interactive OpenAPI documentation is at `/docs`; `/health` checks the process and `/ready` verifies the database without returning connection details.
 
 ## Genie BFF
 
-The React client uses the `/api/genie` routes for cookie-based login/signup, profile lookup, conversations, streamed Groq GPT-OSS chat, and explicit order confirmation. The backend keeps the Twiggy JWT in an HTTP-only cookie, forwards it to MCP for the current user's tool calls, and stores conversation state in `GenieConversation`. Configure `GROQ_API_KEY`, `GROQ_BASE_URL`, `GROQ_MODEL`, `GROQ_TIMEOUT_SECONDS`, `GROQ_MAX_RETRIES`, `GROQ_MAX_TOKENS`, `GROQ_MAX_TOOL_ITERATIONS`, and `MCP_PUBLIC_URL`, and (for production) `GENIE_ALLOWED_ORIGINS`; see the repository [README](../README.md) for the full startup flow.
+The React client uses `/api/genie` for login/signup, profile preferences, conversations, streamed Groq GPT-OSS chat, and explicit order confirmation. The backend keeps the Twiggy JWT in an HTTP-only cookie, forwards it to MCP for the user's tool calls, and stores conversation state in `GenieConversation`. The BFF, MCP server and migration runner share root `.env`; see the repository [README](../README.md) for the complete startup flow.
 
 ## Dataset
 

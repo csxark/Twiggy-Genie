@@ -11,18 +11,22 @@ py -3.12 -m venv .venv-genie
 .\.venv-genie\Scripts\Activate.ps1
 python -m pip install -r backend/requirements.txt -r mcp_server/requirements.txt
 npm --prefix genie install
-Copy-Item .env.example .env
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Edit `.env` and set a strong `JWT_SECRET`, a `DATABASE_URL` used by every service, and `GROQ_API_KEY`. Configure `GROQ_BASE_URL`, `GROQ_TIMEOUT_SECONDS`, `GROQ_MAX_RETRIES`, `GROQ_MAX_TOKENS`, and `GROQ_MAX_TOOL_ITERATIONS` as needed; defaults are listed in `.env.example`. For local SQLite, use `DATABASE_URL=sqlite:///./twiggy.db`. For PostgreSQL, use the same database URL in the API and MCP processes. `GROQ_MODEL` defaults to `openai/gpt-oss-120b`; `MCP_PUBLIC_URL` defaults to `http://127.0.0.1:8001/mcp`. The key stays in the backend environment and is never sent to the browser.
+Use the ignored root `.env` as the shared environment for the backend and MCP processes. Do not overwrite it if it already exists. `DATABASE_URL` is the pooled runtime connection and `DATABASE_URL_UNPOOLED` is reserved for Alembic. For local SQLite, set both database URLs to `sqlite:///./twiggy.db`. `GROQ_API_KEY` is intentionally blank until you add your key. `GROQ_MODEL` defaults to `openai/gpt-oss-120b`; `MCP_PUBLIC_URL` defaults to `http://127.0.0.1:8001/mcp`.
 
 Apply the current schema:
 
 ```powershell
-python -m alembic -c backend/alembic.ini upgrade head
+Push-Location backend
+python -m alembic upgrade head
+Pop-Location
 ```
 
-If you have the supplied catalog dataset, seed it with `python backend/scripts/seed_data.py C:\path\to\twiggy_genie_v1` after migration.
+The bundled catalog is at `twiggy_genie_v1`. After migrations, seed with `python backend/scripts/seed_data.py twiggy_genie_v1`. The operation is idempotent, preserves source IDs, and reports counts for 120 restaurants, 3,000 dishes, and 40 intent samples.
+
+The connected Neon project is `Twiggy Genie` in `aws-ap-southeast-1` (Singapore). Its initial migration is at `0006_groq_provider_history`; it contains the 120 restaurants, 3,000 dishes and 40 intents plus the two existing local users and one existing local order imported with their original IDs. The source SQLite file remains in place as a local backup.
 
 Run each service from the repository root in its own terminal, with `.venv-genie` active:
 
@@ -38,22 +42,27 @@ python -m uvicorn mcp_server.app.main:app --host 127.0.0.1 --port 8001 --reload
 npm --prefix genie run dev
 ```
 
-Open `http://localhost:5173`. Vite proxies `/api` to FastAPI on port 8000. Production can serve the Vite `genie/dist` assets from the same HTTPS origin as the API; set `APP_ENV=production`, use HTTPS for `MCP_PUBLIC_URL`, and set `GENIE_ALLOWED_ORIGINS` to the exact public app origin.
+Open `http://localhost:5173`. Vite proxies `/api` to FastAPI on port 8000. The frontend starts on a landing page, then uses the existing BFF login and authenticated chat, cart and explicit confirmation flow. The Preferences action edits persisted city, diet, allergens, budget and delivery address. For a separate frontend origin, set public `genie/.env` variable `VITE_API_BASE_URL` to the API origin and add that exact origin to `GENIE_ALLOWED_ORIGINS`; use HTTPS and `GENIE_COOKIE_SAMESITE=none` only when the browser truly needs cross-site cookies. Keep API and MCP behind HTTPS in production.
 
 ### Environment variables
 
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Shared Twiggy commerce and conversation database |
+| `DATABASE_URL_UNPOOLED` | Direct database URL used by Alembic migrations |
 | `JWT_SECRET`, `JWT_ALGORITHM`, optional `JWT_ISSUER`, `JWT_AUDIENCE` | Existing Twiggy identity tokens |
 | `GROQ_API_KEY` | Server-side Groq GPT-OSS Developer API key |
 | `GROQ_MODEL` | Groq model ID, default `openai/gpt-oss-120b` |
 | `GROQ_BASE_URL` | OpenAI-compatible Groq API URL |
 | `GROQ_TIMEOUT_SECONDS`, `GROQ_MAX_RETRIES`, `GROQ_MAX_TOKENS`, `GROQ_MAX_TOOL_ITERATIONS` | Provider timeout and bounded agent loop settings |
 | `MCP_PUBLIC_URL` | Existing Streamable HTTP MCP endpoint |
+| `MCP_ALLOWED_HOSTS` | Exact MCP host patterns accepted by the Streamable HTTP transport |
 | `GENIE_COOKIE_NAME` | HTTP-only browser session cookie name |
 | `GENIE_ALLOWED_ORIGINS` | Exact browser origins allowed for cookie-authenticated writes |
+| `GENIE_COOKIE_SAMESITE`, `GENIE_COOKIE_SECURE` | Session cookie policy; production always sets Secure |
 | `APP_ENV` | Set to `production` to enable secure cookies and require HTTPS MCP URL |
+
+The backend and MCP use the same repo-root `.env` and SQLAlchemy engine configuration. `/health` is a process check; `/ready` checks a live database connection. MCP exposes matching `/health` and `/ready` routes. The frontend only receives session cookies and API data; the browser never connects to Neon.
 
 ## Sign in and profile
 

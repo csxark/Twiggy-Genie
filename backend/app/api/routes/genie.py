@@ -27,7 +27,7 @@ from app.core.security import create_access_token, decode_access_token
 from app.db.session import SessionLocal, get_db
 from app.models import GenieConversation, User, UserProfile
 from app.repositories.users import find_user_by_email
-from app.schemas import LoginIn, SignupIn
+from app.schemas import LoginIn, ProfilePatch, SignupIn
 from app.core.security import hash_password, verify_password
 
 logger = logging.getLogger(__name__)
@@ -129,8 +129,8 @@ def _set_auth_cookie(response: Response, token: str) -> None:
         token,
         max_age=settings.access_token_minutes * 60,
         httponly=True,
-        secure=settings.app_env.casefold() == "production",
-        samesite="lax",
+        secure=settings.genie_cookie_secure or settings.app_env.casefold() == "production",
+        samesite=settings.genie_cookie_samesite.casefold(),
         path="/api/genie",
     )
 
@@ -147,6 +147,18 @@ def genie_principal(request: Request, db: Session = Depends(get_db)) -> tuple[Us
     if user is None or not user.is_active:
         raise HTTPException(401, detail={"code": "INVALID_SESSION", "message": "Your Genie session is no longer active."})
     return user, token
+
+
+@router.patch("/profile")
+def update_genie_profile(payload: ProfilePatch, request: Request, principal=Depends(genie_principal), db: Session = Depends(get_db)) -> dict:
+    _check_origin(request)
+    user, _token = principal
+    profile = user.profile
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(profile, key, value)
+    db.commit()
+    db.refresh(user)
+    return output_profile(user)
 
 
 @asynccontextmanager
@@ -335,7 +347,7 @@ def genie_login(payload: LoginIn, request: Request, response: Response, db: Sess
 @router.post("/auth/logout")
 def genie_logout(request: Request, response: Response):
     _check_origin(request)
-    response.delete_cookie(settings.genie_cookie_name, path="/api/genie", httponly=True, secure=settings.app_env.casefold() == "production", samesite="lax")
+    response.delete_cookie(settings.genie_cookie_name, path="/api/genie", httponly=True, secure=settings.genie_cookie_secure or settings.app_env.casefold() == "production", samesite=settings.genie_cookie_samesite.casefold())
     return {"ok": True}
 
 

@@ -19,7 +19,9 @@ flowchart LR
   BFF -->|approval-backed elicitation| MCP
 ```
 
-The Groq API key stays in the backend environment. The model never chooses a user ID, bearer token, or provider key. MCP resolves the user from the bearer token on every call. Cookie-authenticated write requests check `Origin`; the session cookie is HTTP-only, same-site, scoped to `/api/genie`, and Secure in production. Conversation queries include both conversation ID and authenticated owner ID.
+The Groq API key stays in the backend environment. The model never chooses a user ID, bearer token, or provider key. MCP resolves the user from the bearer token on every call. Cookie-authenticated write requests check `Origin`; credentialed CORS uses the same explicit `GENIE_ALLOWED_ORIGINS` list and never enables wildcard origins. The session cookie is HTTP-only, same-site, scoped to `/api/genie`, and Secure in production. Conversation queries include both conversation ID and authenticated owner ID.
+
+The backend and MCP server share the same repo-root environment file and Neon database. Runtime requests use the pooled database URL; migrations use the direct URL. `/ready` performs a database ping and returns only a generic unavailable result on failure. Database URLs, JWT secrets, and provider credentials stay in ignored local environment files; Vite variables are public and must only contain the optional API origin or proxy target.
 
 ## Guardrails
 

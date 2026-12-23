@@ -9,7 +9,7 @@ flowchart LR
   BFF -->|Streamable HTTP plus Twiggy JWT| Client[MCP Client]
   Client --> MCP[Authenticated Twiggy MCP Server]
   MCP --> Commerce[Commerce Services]
-  Commerce --> DB[(PostgreSQL or SQLite)]
+  Commerce --> DB[(Neon PostgreSQL)]
   MCP -->|tool result| BFF
   BFF -->|tool result and next turn| Groq
   Groq -->|streamed user-facing response| BFF
@@ -18,7 +18,9 @@ flowchart LR
 
 ## Request and trust boundaries
 
-The browser receives only a Twiggy profile, conversation data, tool activity, cart data, and order preview. Signup/login put the existing Twiggy JWT in an HTTP-only same-site cookie scoped to `/api/genie`. The FastAPI BFF validates that cookie, derives the user from the signed JWT, and forwards the JWT only as the MCP `Authorization: Bearer` header. Browser writes also check their `Origin` against `GENIE_ALLOWED_ORIGINS`.
+The browser receives only a Twiggy profile, conversation data, tool activity, cart data, and order preview. Signup/login put the existing Twiggy JWT in an HTTP-only same-site cookie scoped to `/api/genie`. The FastAPI BFF validates that cookie, derives the user from the signed JWT, and forwards the JWT only as the MCP `Authorization: Bearer` header. Browser writes also check their `Origin` against `GENIE_ALLOWED_ORIGINS`; credentialed CORS uses that same explicit allowlist. The frontend never connects directly to Neon.
+
+FastAPI and MCP use one shared SQLAlchemy configuration and the same Neon database. `DATABASE_URL` is pooled for request traffic, while Alembic uses `DATABASE_URL_UNPOOLED` for direct migration connections. `/ready` on each service performs a sanitized `SELECT 1` check; `/health` remains a process check.
 
 The provider adapter and MCP client run in the backend. The model function declarations come from live MCP discovery, with `place_order` withheld from the model. The BFF executes discovered tools using a remote Streamable HTTP MCP client. Tool results are authoritative; catalog descriptions are untrusted data. Cart-add/cancel actions require explicit user intent. BFF request-budget preflight uses actual cart and menu prices through MCP, and preview calls are bound to the saved profile address.
 
