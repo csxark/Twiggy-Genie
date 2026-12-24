@@ -3,6 +3,7 @@ import socket
 import threading
 import time
 from decimal import Decimal
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -10,10 +11,12 @@ import uvicorn
 from sqlalchemy import func, select
 
 from app.main import app
-from app.models import Dish, GenieConversation, Order, OrderConfirmation
+from app.models import Cart, DemoPaymentSession, Dish, GenieConversation, Order, OrderConfirmation, User
 from mcp_server.app.server import create_app, create_server
 import mcp_server.app.auth as mcp_auth
 import app.api.routes.genie as genie_routes
+from app.services.commerce import add_cart_item
+from app.services.confirmation import create_order_preview
 
 
 def test_add_request_does_not_authorize_checkout():
@@ -21,6 +24,182 @@ def test_add_request_does_not_authorize_checkout():
     assert not genie_routes._explicit_checkout_requested("Add 2 Jeera Rice from Tadka Express 33 to my cart.")
     assert genie_routes._explicit_checkout_requested("Proceed with checkout")
     assert genie_routes._explicit_checkout_requested("Show me the final amount")
+
+
+def test_demo_payment_failure_cancel_and_ownership(client):
+    signup = client.post("/api/genie/auth/signup", json={
+        "email": "payment-boundary@example.com",
+        "password": "correct-horse-battery",
+        "city": "Delhi",
+        "diet": "veg",
+        "allergens": [],
+        "default_budget": 1000,
+        "delivery_address": "Payment Test Lane",
+    })
+    assert signup.status_code == 201
+    user_id = signup.json()["user"]["user_id"]
+    conversation = client.post("/api/genie/conversations", json={}).json()
+    from app.models import Cart
+    with app.state.testing_session_factory.begin() as db:
+        cart = db.scalar(select(Cart).where(Cart.user_id == user_id))
+        if cart is None:
+            cart = Cart(user_id=user_id)
+            db.add(cart)
+            db.flush()
+        db.add(DemoPaymentSession(
+            session_ref="demo-failure-cancel-test",
+            user_id=user_id,
+            conversation_id=conversation["id"],
+            confirmation_token_hash="a" * 64,
+            cart_id=cart.id,
+            amount=Decimal("231.00"),
+            currency="INR",
+            status="created",
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+        ))
+
+    failed = client.post("/api/genie/payments/demo/demo-failure-cancel-test/failure")
+    assert failed.status_code == 200
+    assert failed.json()["payment_session"]["status"] == "failed"
+    assert client.get("/api/genie/orders").json()["items"] == []
+
+    replay_cancel = client.post("/api/genie/payments/demo/demo-failure-cancel-test/cancel")
+    assert replay_cancel.status_code == 200
+    assert replay_cancel.json()["payment_session"]["status"] == "failed"
+
+    client.post("/api/genie/auth/logout")
+    other = client.post("/api/genie/auth/signup", json={
+        "email": "payment-other@example.com",
+        "password": "correct-horse-battery",
+        "city": "Delhi",
+    })
+    assert other.status_code == 201
+    assert client.get("/api/genie/payments/demo/demo-failure-cancel-test").status_code == 404
+
+
+@pytest.mark.parametrize(("expired", "expected_status"), [(False, "cancelled"), (True, "expired")])
+def test_conversation_refresh_reconciles_empty_cart_and_expired_checkout(client, monkeypatch, expired, expected_status):
+    signup = client.post("/api/genie/auth/signup", json={
+        "email": f"stale-checkout-{expired}@example.com",
+        "password": "correct-horse-battery",
+        "city": "Bengaluru",
+        "diet": "veg",
+        "delivery_address": "Stale Checkout Lane",
+    })
+    assert signup.status_code == 201
+    user_id = signup.json()["user"]["user_id"]
+    conversation = client.post("/api/genie/conversations", json={}).json()
+    confirmation_id = f"stale-confirmation-{expired}"
+    confirmation_hash = genie_routes.hashlib.sha256(confirmation_id.encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc)
+    expires_at = now - timedelta(minutes=1) if expired else now + timedelta(minutes=15)
+    with app.state.testing_session_factory.begin() as db:
+        cart = db.scalar(select(Cart).where(Cart.user_id == user_id))
+        if cart is None:
+            cart = Cart(user_id=user_id)
+            db.add(cart)
+            db.flush()
+        db.add(OrderConfirmation(
+            token_hash=confirmation_hash,
+            user_id=user_id,
+            cart_id=cart.id,
+            snapshot_hash="stale-snapshot",
+            total=Decimal("231.00"),
+            delivery_address="Stale Checkout Lane",
+            created_at=now,
+            expires_at=expires_at,
+        ))
+        conversation_row = db.get(GenieConversation, conversation["id"])
+        conversation_row.pending_confirmation = {
+            "confirmation_id": confirmation_id,
+            "total": 231,
+            "items": [{"dish_id": "D0001", "name": "Rice Bowl", "quantity": 1, "subtotal": 231}],
+            "expires_at": expires_at.isoformat(),
+            "initial_approved": False,
+            "additional_approved": False,
+        }
+        db.add(DemoPaymentSession(
+            session_ref=f"stale-payment-{expired}",
+            user_id=user_id,
+            conversation_id=conversation["id"],
+            confirmation_token_hash=confirmation_hash,
+            cart_id=cart.id,
+            amount=Decimal("231.00"),
+            currency="INR",
+            status="created",
+            expires_at=expires_at,
+        ))
+
+    async def fake_mcp_call(token, name, arguments=None, **kwargs):
+        assert name == "view_cart"
+        return {"ok": True, "items": [], "total": 0}
+
+    monkeypatch.setattr(genie_routes, "_mcp_call", fake_mcp_call)
+    refreshed = client.get(f"/api/genie/conversations/{conversation['id']}")
+    assert refreshed.status_code == 200
+    assert refreshed.json()["pending_order"] is None
+    payment = client.get(f"/api/genie/payments/demo/stale-payment-{expired}")
+    assert payment.status_code == 200
+    assert payment.json()["payment_session"]["status"] == expected_status
+
+
+@pytest.mark.parametrize("missing_additional_approval", [True, False])
+def test_demo_payment_rejects_unapproved_high_value_or_changed_amount(client, monkeypatch, missing_additional_approval):
+    signup = client.post("/api/genie/auth/signup", json={
+        "email": f"payment-guard-{missing_additional_approval}@example.com",
+        "password": "correct-horse-battery",
+        "city": "Bengaluru",
+        "diet": "veg",
+        "default_budget": 5000,
+        "delivery_address": "Payment Guard Lane",
+    })
+    assert signup.status_code == 201
+    user_id = signup.json()["user"]["user_id"]
+    conversation = client.post("/api/genie/conversations", json={}).json()
+    confirmation_id = None
+    with app.state.testing_session_factory.begin() as db:
+        user = db.get(User, user_id)
+        add_cart_item(db, user, "D0001", 21)
+        preview = create_order_preview(db, user, "Payment Guard Lane", None)
+        assert preview["total"] > Decimal("2000.00")
+        confirmation_id = preview["confirmation_id"]
+        conversation_row = db.get(GenieConversation, conversation["id"])
+        conversation_row.pending_confirmation = {
+            **genie_routes._json_safe(preview),
+            "expires_at": preview["expires_at"].isoformat(),
+            "initial_approved": True,
+            "additional_approved": not missing_additional_approval,
+        }
+        cart = db.scalar(select(Cart).where(Cart.user_id == user_id))
+        session_amount = preview["total"] if missing_additional_approval else preview["total"] + Decimal("1.00")
+        session_ref = f"payment-guard-{missing_additional_approval}"
+        db.add(DemoPaymentSession(
+            session_ref=session_ref,
+            user_id=user_id,
+            conversation_id=conversation["id"],
+            confirmation_token_hash=genie_routes.hashlib.sha256(confirmation_id.encode("utf-8")).hexdigest(),
+            cart_id=cart.id,
+            amount=session_amount,
+            currency="INR",
+            status="created",
+            expires_at=preview["expires_at"],
+        ))
+
+    calls = []
+
+    async def fake_mcp_call(_token, name, arguments=None, **kwargs):
+        calls.append(name)
+        return {"ok": False, "error": {"code": "UNEXPECTED_ORDER_PLACEMENT", "message": "Should not place."}, "_mcp_error": True}
+
+    monkeypatch.setattr(genie_routes, "_mcp_call", fake_mcp_call)
+    response = client.post(f"/api/genie/payments/demo/{session_ref}/success")
+    assert response.status_code == 409
+    assert calls == []
+    assert client.get("/api/genie/orders").json()["items"] == []
+    with app.state.testing_session_factory() as db:
+        session_row = db.scalar(select(DemoPaymentSession).where(DemoPaymentSession.session_ref == session_ref))
+        assert session_row.status == ("created" if missing_additional_approval else "cancelled")
+        assert db.scalar(select(func.count()).select_from(Order)) == 0
 
 
 def test_cart_mutation_idempotency_and_profile_rejection(client):
@@ -302,17 +481,27 @@ async def test_genie_stream_to_real_mcp_and_separate_high_value_approvals(client
         first_approval = client.post(f"/api/genie/conversations/{conversation_id}/confirm", json={"stage": "initial"})
         assert first_approval.status_code == 200, first_approval.text
         assert first_approval.json()["needs_additional_approval"] is True
+        repeated_first_approval = client.post(f"/api/genie/conversations/{conversation_id}/confirm", json={"stage": "initial"})
+        assert repeated_first_approval.status_code == 409
         with session_factory() as db:
+            assert db.scalar(select(func.count()).select_from(DemoPaymentSession)) == 0
             assert db.scalar(select(func.count()).select_from(Order)) == 0
             pending_record = db.scalar(select(OrderConfirmation))
             assert pending_record is not None and pending_record.consumed_at is None
 
         placed = client.post(f"/api/genie/conversations/{conversation_id}/confirm", json={"stage": "additional"})
         assert placed.status_code == 200, placed.text
-        assert placed.json()["order"]["status"] == "PLACED"
-        assert float(placed.json()["order"]["total"]) == 2501.0
-        assert placed.json()["cart"]["items"] == []
-        FakeProvider.order_id = placed.json()["order"]["order_id"]
+        assert placed.json()["payment_session"]["status"] == "created"
+        payment_ref = placed.json()["payment_session"]["session_ref"]
+        paid = client.post(f"/api/genie/payments/demo/{payment_ref}/success")
+        assert paid.status_code == 200, paid.text
+        assert paid.json()["order"]["status"] == "PLACED"
+        assert float(paid.json()["order"]["total"]) == 2501.0
+        assert paid.json()["cart"]["items"] == []
+        FakeProvider.order_id = paid.json()["order"]["id"]
+        replay = client.post(f"/api/genie/payments/demo/{payment_ref}/success")
+        assert replay.status_code == 200
+        assert replay.json()["order"]["id"] == paid.json()["order"]["id"]
         with session_factory() as db:
             assert db.scalar(select(func.count()).select_from(Order)) == 1
             pending_record = db.scalar(select(OrderConfirmation))
@@ -321,6 +510,7 @@ async def test_genie_stream_to_real_mcp_and_separate_high_value_approvals(client
             assert pending_record.high_value_approved_at is not None
 
         history = client.get(f"/api/genie/conversations/{conversation_id}").json()
+        assert sum(call["name"] == "place_order" for call in history["tool_calls"]) == 1
         assert history["pending_order"] is None
         assert any(item["name"] == "place_order" and item["status"] == "success" for item in history["tool_calls"])
         tracking = client.post(f"/api/genie/conversations/{conversation_id}/chat", json={"message": "Track that order."})

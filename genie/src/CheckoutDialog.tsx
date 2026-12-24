@@ -34,6 +34,6 @@ export default function CheckoutDialog({ open, pending, busy, error, onClose, on
       {expired && <p className="orders-error" role="alert">This preview expired. Close this review and prepare a fresh preview.</p>}
       {error && <p className="orders-error" role="alert">{error}</p>}
     </div>
-    <footer className="checkout-actions"><button className="secondary-button" onClick={onClose} disabled={busy}>Edit cart</button><button className="primary-button" disabled={busy || expired} onClick={() => onConfirm(needsSecond ? 'additional' : 'initial')}>{busy ? 'Confirming…' : expired ? 'Preview expired' : needsSecond ? 'Approve second check and place order' : 'Confirm and place order'} {!busy && !expired && <Check size={15} />}</button></footer>
+    <footer className="checkout-actions"><button className="secondary-button" onClick={onClose} disabled={busy}>Edit cart</button><button className="primary-button" disabled={busy || expired} onClick={() => onConfirm(needsSecond ? 'additional' : 'initial')}>{busy ? 'Confirming…' : expired ? 'Preview expired' : needsSecond ? 'Approve second check and continue' : 'Confirm and continue to demo payment'} {!busy && !expired && <Check size={15} />}</button></footer>
   </dialog>
 }

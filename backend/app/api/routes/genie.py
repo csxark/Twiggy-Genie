@@ -4,8 +4,9 @@ import logging
 import re
 import hashlib
 import time
+import secrets
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 from typing import Any, AsyncIterator, Literal
 from uuid import UUID, uuid4
@@ -20,17 +21,18 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import ElicitResult
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.api.routes.auth import output_profile
 from app.core.config import settings
 from app.core.security import create_access_token, decode_access_token
 from app.db.session import SessionLocal, get_db
-from app.models import CartMutationIdempotency, GenieConversation, Restaurant, User, UserProfile
+from app.models import CartMutationIdempotency, DemoPaymentSession, GenieConversation, Order, OrderConfirmation, Restaurant, User, UserProfile, utcnow
 from app.repositories.commerce import find_cart, find_cart_item_for_user, list_orders_for_user
 from app.schemas import CartItemIn, CartItemPatch
 from app.services.commerce import CommerceError, add_cart_item, advance_order, cart_summary, invalidate_confirmations_for_cart, serialize_order
+from app.services.confirmation import confirmation_for_approval
 from app.repositories.users import find_user_by_email
 from app.schemas import LoginIn, ProfilePatch, SignupIn
 from app.core.security import hash_password, verify_password
@@ -207,8 +209,12 @@ async def mcp_client(token: str, *, elicitation_callback=None) -> AsyncIterator[
 
 
 async def _mcp_call(token: str, name: str, arguments: dict[str, Any] | None = None, *, elicitation_callback=None) -> dict:
-    async with mcp_client(token, elicitation_callback=elicitation_callback) as client:
-        result = await client.call_tool(name, arguments or {})
+    try:
+        async with mcp_client(token, elicitation_callback=elicitation_callback) as client:
+            result = await client.call_tool(name, arguments or {})
+    except Exception:
+        logger.exception("MCP tool call failed safely: name=%s", name)
+        raise
     if result.structured_content is not None:
         payload = result.structured_content
         if isinstance(payload, dict):
@@ -471,7 +477,6 @@ async def genie_search_alternatives(payload: AlternativeSearchIn, request: Reque
     result = await _mcp_call(token, "search_restaurants", {
         "city": city,
         "max_budget": payload.max_budget,
-        "search_query": payload.message[:120],
         "page_size": 10,
     })
     if result.get("ok") is not True or result.get("_mcp_error"):
@@ -576,7 +581,7 @@ def genie_orders(principal=Depends(genie_principal), db: Session = Depends(get_d
 
 @router.get("/orders/{order_id}")
 async def genie_order_detail(order_id: int, principal=Depends(genie_principal), db: Session = Depends(get_db)) -> dict:
-    _user, token = principal
+    user, token = principal
     try:
         result = await _mcp_call(token, "track_order", {"order_id": order_id})
     except Exception as exc:
@@ -592,6 +597,15 @@ async def genie_order_detail(order_id: int, principal=Depends(genie_principal), 
         restaurant = db.get(Restaurant, restaurant_id)
         if restaurant:
             output["restaurant"] = {"id": restaurant.id, "name": restaurant.name}
+    order = db.scalar(select(Order).where(Order.id == order_id, Order.user_id == user.id))
+    if order:
+        output["item_subtotal"] = float(order.item_subtotal)
+        output["delivery_fee"] = float(order.delivery_fee)
+        output["total"] = float(order.total)
+        output["status_history"] = [
+            {"status": event.status, "created_at": event.created_at.isoformat(), "details": event.details}
+            for event in sorted(order.events, key=lambda event: event.created_at)
+        ]
     return output
 
 
@@ -682,7 +696,11 @@ async def list_conversations(principal=Depends(genie_principal), db: Session = D
         db.commit()
         db.refresh(created)
         conversations = [created]
+    for conversation in conversations:
+        _reconcile_pending_checkout(db, user, conversation)
     cart = await _mcp_call(token, "view_cart")
+    if db.new or db.dirty:
+        db.commit()
     return {"conversations": [_conversation_out(conversation) for conversation in conversations], "cart": cart}
 
 
@@ -702,7 +720,11 @@ async def get_conversation(conversation_id: str, principal=Depends(genie_princip
     conversation = db.scalar(select(GenieConversation).where(GenieConversation.id == conversation_id, GenieConversation.user_id == user.id))
     if conversation is None:
         raise HTTPException(404, detail={"code": "CONVERSATION_NOT_FOUND", "message": "Conversation was not found."})
-    return {**_conversation_out(conversation), "cart": await _mcp_call(token, "view_cart")}
+    _reconcile_pending_checkout(db, user, conversation)
+    cart = await _mcp_call(token, "view_cart")
+    if db.new or db.dirty:
+        db.commit()
+    return {**_conversation_out(conversation), "cart": cart}
 
 
 async def _groq_events(user_id: int, token: str, conversation_id: str, message: str, profile: dict, *, operation_id: str, saved_address: str | None, requested_budget: Decimal | None) -> AsyncIterator[str]:
@@ -920,16 +942,16 @@ def chat(conversation_id: str, payload: ChatIn, request: Request, principal=Depe
 @router.post("/conversations/{conversation_id}/confirm")
 async def confirm_order(conversation_id: str, payload: ConfirmationIn, request: Request, principal=Depends(genie_principal), db: Session = Depends(get_db)):
     _check_origin(request)
-    user, token = principal
+    user, _token = principal
     conversation = db.scalar(select(GenieConversation).where(GenieConversation.id == conversation_id, GenieConversation.user_id == user.id).with_for_update())
     if conversation is None or not conversation.pending_confirmation:
         raise HTTPException(409, detail={"code": "CONFIRMATION_REQUIRED", "message": "Get a fresh order preview before confirming."})
-    pending = dict(conversation.pending_confirmation)
-    if pending.get("expires_at") and datetime.fromisoformat(str(pending["expires_at"]).replace("Z", "+00:00")) <= datetime.now(timezone.utc):
-        conversation.pending_confirmation = None
+    stale_error = _reconcile_pending_checkout(db, user, conversation)
+    if stale_error is not None:
         db.commit()
-        raise HTTPException(410, detail={"code": "CONFIRMATION_EXPIRED", "message": "This preview expired. Ask Genie for a fresh preview."})
-    high_value = float(pending.get("total", 0)) > HIGH_VALUE_THRESHOLD
+        raise HTTPException(stale_error.status_code, detail={"code": stale_error.code, "message": stale_error.message})
+    pending = dict(conversation.pending_confirmation)
+    high_value = Decimal(str(pending.get("total", 0))) > HIGH_VALUE_THRESHOLD
     if payload.stage == "initial":
         if pending.get("initial_approved"):
             raise HTTPException(409, detail={"code": "APPROVAL_ALREADY_RECORDED", "message": "This preview was already approved."})
@@ -947,45 +969,296 @@ async def confirm_order(conversation_id: str, payload: ConfirmationIn, request: 
         conversation.pending_confirmation = pending
     db.commit()
 
+    confirmation_id = str(pending["confirmation_id"])
+    confirmation_hash = hashlib.sha256(confirmation_id.encode("utf-8")).hexdigest()
+    existing = db.scalar(select(DemoPaymentSession).where(
+        DemoPaymentSession.user_id == user.id,
+        DemoPaymentSession.conversation_id == conversation_id,
+        DemoPaymentSession.confirmation_token_hash == confirmation_hash,
+        DemoPaymentSession.status.in_(["created", "pending"]),
+    ))
+    if existing is not None:
+        session_row = existing
+    else:
+        cart = find_cart(db, user.id, with_items=True)
+        if cart is None:
+            raise HTTPException(409, detail={"code": "CART_EMPTY", "message": "The cart is empty. Preview the order again."})
+        expires_at = datetime.fromisoformat(str(pending["expires_at"]).replace("Z", "+00:00")) if pending.get("expires_at") else utcnow() + timedelta(minutes=15)
+        session_row = DemoPaymentSession(
+            session_ref=secrets.token_urlsafe(24),
+            user_id=user.id,
+            conversation_id=conversation_id,
+            confirmation_token_hash=confirmation_hash,
+            cart_id=cart.id,
+            amount=Decimal(str(pending["total"])),
+            currency="INR",
+            status="created",
+            expires_at=expires_at,
+        )
+        db.add(session_row)
+        db.commit()
+        db.refresh(session_row)
+    return {
+        "ok": True,
+        "needs_additional_approval": bool(high_value and not pending.get("additional_approved")),
+        "pending_order": _safe_pending(pending),
+        "payment_session": {
+            "session_ref": session_row.session_ref,
+            "status": session_row.status,
+            "amount": float(session_row.amount),
+            "currency": session_row.currency,
+            "expires_at": session_row.expires_at.isoformat(),
+            "restaurant": pending.get("restaurant"),
+            "items": pending.get("items", []),
+            "delivery_address": pending.get("delivery_address"),
+        },
+    }
+
+
+def _payment_session_output(session_row: DemoPaymentSession, conversation: GenieConversation | None = None) -> dict:
+    pending = conversation.pending_confirmation if conversation and conversation.pending_confirmation else None
+    return {
+        "session_ref": session_row.session_ref,
+        "status": session_row.status,
+        "amount": float(session_row.amount),
+        "currency": session_row.currency,
+        "expires_at": session_row.expires_at.isoformat(),
+        "order_id": session_row.order_id,
+        "restaurant": pending.get("restaurant") if pending else None,
+        "items": pending.get("items", []) if pending else [],
+        "delivery_address": pending.get("delivery_address") if pending else None,
+    }
+
+
+def _payment_session_expired(expires_at: datetime) -> bool:
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return expires_at <= datetime.now(timezone.utc)
+
+
+def _reconcile_pending_checkout(db: Session, user: User, conversation: GenieConversation) -> CommerceError | None:
+    pending = conversation.pending_confirmation
+    if not pending:
+        return None
+
+    confirmation_id = str(pending.get("confirmation_id", ""))
+    confirmation_hash = hashlib.sha256(confirmation_id.encode("utf-8")).hexdigest()
+    session_row = db.scalar(select(DemoPaymentSession).where(
+        DemoPaymentSession.user_id == user.id,
+        DemoPaymentSession.conversation_id == conversation.id,
+        DemoPaymentSession.confirmation_token_hash == confirmation_hash,
+    ))
+    stale_error: CommerceError | None = None
+    approval: dict | None = None
+    try:
+        approval = confirmation_for_approval(db, user, confirmation_id)
+    except CommerceError as exc:
+        stale_error = exc
+
+    if stale_error is None:
+        if approval is None:
+            stale_error = CommerceError("CONFIRMATION_INVALID", "This order preview is no longer valid.", 409)
+        elif Decimal(str(pending.get("total", 0))) != Decimal(str(approval["total"])):
+            stale_error = CommerceError("CONFIRMATION_CART_CHANGED", "Cart or pricing changed after this preview.", 409)
+        elif session_row is not None and (
+            session_row.cart_id != db.scalar(select(OrderConfirmation.cart_id).where(OrderConfirmation.token_hash == confirmation_hash))
+            or session_row.amount != approval["total"]
+        ):
+            stale_error = CommerceError("CONFIRMATION_CART_CHANGED", "Payment session no longer matches this preview.", 409)
+        elif session_row is not None and session_row.status in {"created", "pending"} and _payment_session_expired(session_row.expires_at):
+            stale_error = CommerceError("CONFIRMATION_EXPIRED", "This payment session expired. Preview the cart again.", 410)
+        elif session_row is not None and session_row.status in {"failed", "cancelled", "expired", "succeeded"}:
+            stale_error = CommerceError("CONFIRMATION_REQUIRED", "This payment session is no longer active. Preview the cart again.", 409)
+
+    if stale_error is not None:
+        conversation.pending_confirmation = None
+        confirmation = db.scalar(select(OrderConfirmation).where(OrderConfirmation.token_hash == confirmation_hash))
+        if confirmation is not None and confirmation.invalidated_at is None and confirmation.consumed_at is None:
+            confirmation.invalidated_at = utcnow()
+        if session_row is not None and session_row.status == "created":
+            session_row.status = "expired" if stale_error.code == "CONFIRMATION_EXPIRED" else "cancelled"
+        return stale_error
+    return None
+
+
+def _invalidate_payment_confirmation(db: Session, session_row: DemoPaymentSession) -> None:
+    confirmation = db.scalar(select(OrderConfirmation).where(
+        OrderConfirmation.token_hash == session_row.confirmation_token_hash,
+        OrderConfirmation.user_id == session_row.user_id,
+    ))
+    if confirmation is not None and confirmation.invalidated_at is None and confirmation.consumed_at is None:
+        confirmation.invalidated_at = utcnow()
+    conversation = db.get(GenieConversation, session_row.conversation_id)
+    if conversation and conversation.pending_confirmation:
+        confirmation_id = str(conversation.pending_confirmation.get("confirmation_id", ""))
+        if hashlib.sha256(confirmation_id.encode("utf-8")).hexdigest() == session_row.confirmation_token_hash:
+            conversation.pending_confirmation = None
+
+
+@router.get("/payments/demo/{session_ref}")
+def get_demo_payment(session_ref: str, principal=Depends(genie_principal), db: Session = Depends(get_db)) -> dict:
+    user, _token = principal
+    session_row = db.scalar(select(DemoPaymentSession).where(DemoPaymentSession.session_ref == session_ref, DemoPaymentSession.user_id == user.id))
+    if session_row is None:
+        raise HTTPException(404, detail={"code": "PAYMENT_SESSION_NOT_FOUND", "message": "Demo payment session was not found."})
+    conversation = db.get(GenieConversation, session_row.conversation_id)
+    if conversation and _reconcile_pending_checkout(db, user, conversation) is not None:
+        if session_row.status == "created":
+            session_row.status = "cancelled"
+    if session_row.status in {"created", "pending"} and _payment_session_expired(session_row.expires_at):
+        session_row.status = "expired"
+        _invalidate_payment_confirmation(db, session_row)
+        db.commit()
+    elif db.new or db.dirty:
+        db.commit()
+    return {"ok": True, "payment_session": _payment_session_output(session_row, conversation)}
+
+
+@router.post("/payments/demo/{session_ref}/success")
+async def succeed_demo_payment(session_ref: str, request: Request, principal=Depends(genie_principal), db: Session = Depends(get_db)) -> dict:
+    _check_origin(request)
+    user, token = principal
+    session_row = db.scalar(select(DemoPaymentSession).where(DemoPaymentSession.session_ref == session_ref, DemoPaymentSession.user_id == user.id).with_for_update())
+    if session_row is None:
+        raise HTTPException(404, detail={"code": "PAYMENT_SESSION_NOT_FOUND", "message": "Demo payment session was not found."})
+    if session_row.status == "succeeded" and session_row.order_id:
+        conversation = db.get(GenieConversation, session_row.conversation_id)
+        order = db.get(Order, session_row.order_id)
+        if order:
+            cart = await _mcp_call(token, "view_cart")
+            return {"ok": True, "payment_session": _payment_session_output(session_row, conversation), "order": serialize_order(order), "cart": cart}
+    if session_row.status not in {"created", "pending"}:
+        raise HTTPException(409, detail={"code": "PAYMENT_SESSION_NOT_PAYABLE", "message": f"This demo payment is {session_row.status}."})
+    if session_row.status == "pending":
+        raise HTTPException(409, detail={"code": "PAYMENT_IN_PROGRESS", "message": "This demo payment is already being processed."})
+    if _payment_session_expired(session_row.expires_at):
+        session_row.status = "expired"
+        _invalidate_payment_confirmation(db, session_row)
+        db.commit()
+        raise HTTPException(410, detail={"code": "PAYMENT_SESSION_EXPIRED", "message": "This demo payment session expired."})
+    conversation = db.scalar(select(GenieConversation).where(GenieConversation.id == session_row.conversation_id, GenieConversation.user_id == user.id).with_for_update())
+    if conversation is None or not conversation.pending_confirmation:
+        raise HTTPException(409, detail={"code": "CONFIRMATION_REQUIRED", "message": "The order confirmation is no longer available."})
+    stale_error = _reconcile_pending_checkout(db, user, conversation)
+    if stale_error is not None:
+        if session_row.status == "created":
+            session_row.status = "cancelled" if stale_error.code != "CONFIRMATION_EXPIRED" else "expired"
+        db.commit()
+        raise HTTPException(stale_error.status_code, detail={"code": stale_error.code, "message": stale_error.message})
+    pending = dict(conversation.pending_confirmation)
+    confirmation_id = str(pending.get("confirmation_id", ""))
+    if hashlib.sha256(confirmation_id.encode("utf-8")).hexdigest() != session_row.confirmation_token_hash:
+        raise HTTPException(409, detail={"code": "CONFIRMATION_MISMATCH", "message": "The payment session is not bound to this order preview."})
+    if not pending.get("initial_approved"):
+        raise HTTPException(409, detail={"code": "CONFIRMATION_REQUIRED", "message": "Approve the order preview before payment."})
+    high_value = float(pending.get("total", 0)) > HIGH_VALUE_THRESHOLD
+    if high_value and not pending.get("additional_approved"):
+        raise HTTPException(409, detail={"code": "ADDITIONAL_APPROVAL_REQUIRED", "message": "A second approval is required for this order."})
+
+    claimed = db.execute(
+        update(DemoPaymentSession)
+        .where(
+            DemoPaymentSession.id == session_row.id,
+            DemoPaymentSession.status == "created",
+            DemoPaymentSession.expires_at > utcnow(),
+        )
+        .values(status="pending")
+        .execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount != 1:
+        db.rollback()
+        db.refresh(session_row)
+        if session_row.status == "succeeded" and session_row.order_id:
+            conversation = db.get(GenieConversation, session_row.conversation_id)
+            order = db.get(Order, session_row.order_id)
+            if order:
+                cart = await _mcp_call(token, "view_cart")
+                return {"ok": True, "payment_session": _payment_session_output(session_row, conversation), "order": serialize_order(order), "cart": cart}
+        raise HTTPException(409, detail={"code": "PAYMENT_IN_PROGRESS", "message": "This demo payment is already being processed."})
+    db.commit()
+    db.refresh(session_row)
     approvals = {"count": 0}
 
-    async def approve_exact_order(_context, params):
+    async def approve_exact_order(_context, _params):
         approvals["count"] += 1
         if approvals["count"] == 1 and not pending.get("initial_approved"):
             return ElicitResult(action="decline")
-        if approvals["count"] == 2 and (not high_value or not pending.get("additional_approved")):
+        if high_value and (approvals["count"] == 2 and not pending.get("additional_approved")):
             return ElicitResult(action="decline")
         if approvals["count"] > (2 if high_value else 1):
             return ElicitResult(action="decline")
         return ElicitResult(action="accept", content={"approved": True})
 
     try:
-        result = await _mcp_call(token, "place_order", {"confirmation_id": pending["confirmation_id"]}, elicitation_callback=approve_exact_order)
-        if result.get("ok") is not True or result.get("_mcp_error"):
-            error = result.get("error") or {}
-            code = error.get("code", "ORDER_PLACEMENT_FAILED")
-            message = error.get("message", "The order could not be placed.")
-            with SessionLocal.begin() as tx:
-                row = tx.scalar(select(GenieConversation).where(GenieConversation.id == conversation_id, GenieConversation.user_id == user.id))
-                if row:
-                    row.pending_confirmation = None
-            raise HTTPException(409, detail={"code": code, "message": message})
-        with SessionLocal.begin() as tx:
-            row = tx.scalar(select(GenieConversation).where(GenieConversation.id == conversation_id, GenieConversation.user_id == user.id))
-            if row:
-                row.pending_confirmation = None
-                messages = list(row.messages or [])
-                messages.append({"role": "assistant", "text": f"Your order is placed. Order #{result.get('order_id')} is {result.get('status')} with a total of ₹{result.get('total')}.", "created_at": _now()})
-                row.messages = messages[-MAX_MESSAGES:]
-                row.ordering_context = {"last_order": {"order_id": result.get("order_id"), "status": result.get("status"), "total": result.get("total"), "created_at": result.get("created_at")}}
-                calls = list(row.tool_calls or [])
-                calls.append({"id": str(uuid4()), "name": "place_order", "arguments": {"confirmation_id": "[stored server-side]"}, "result": result, "status": "success", "created_at": _now()})
-                row.tool_calls = calls[-MAX_TOOL_RECORDS:]
-        cart = await _mcp_call(token, "view_cart")
-        return {"ok": True, "order": result, "cart": cart, "pending_order": None}
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error("Genie order confirmation failed (%s)", type(exc).__name__)
-        raise HTTPException(502, detail={"code": "MCP_UNAVAILABLE", "message": "The order service did not complete the request. Check your cart and preview before retrying."}) from None
+        result = await _mcp_call(token, "place_order", {"confirmation_id": confirmation_id}, elicitation_callback=approve_exact_order)
+    except Exception:
+        session_row.status = "failed"
+        _invalidate_payment_confirmation(db, session_row)
+        db.commit()
+        raise HTTPException(502, detail={"code": "MCP_UNAVAILABLE", "message": "The demo payment succeeded, but the order could not be placed. Your preview is preserved for a retry."}) from None
+    if result.get("ok") is not True or result.get("_mcp_error"):
+        error = result.get("error") or {}
+        session_row.status = "failed"
+        _invalidate_payment_confirmation(db, session_row)
+        db.commit()
+        raise HTTPException(409, detail={"code": error.get("code", "ORDER_PLACEMENT_FAILED"), "message": error.get("message", "The order could not be placed after demo payment.")})
+
+    conversation.pending_confirmation = None
+    messages = list(conversation.messages or [])
+    messages.append({"role": "assistant", "text": f"Demo payment succeeded. Order #{result.get('order_id')} is {result.get('status')} with a total of ₹{result.get('total')}.", "created_at": _now()})
+    conversation.messages = messages[-MAX_MESSAGES:]
+    conversation.ordering_context = {"last_order": {"order_id": result.get("order_id"), "status": result.get("status"), "total": result.get("total"), "created_at": result.get("created_at")}}
+    calls = list(conversation.tool_calls or [])
+    calls.append({"id": str(uuid4()), "name": "place_order", "arguments": {"confirmation_id": "[stored server-side]"}, "result": result, "status": "success", "created_at": _now()})
+    conversation.tool_calls = calls[-MAX_TOOL_RECORDS:]
+    session_row.status = "succeeded"
+    session_row.order_id = int(result["order_id"])
+    db.commit()
+    cart = await _mcp_call(token, "view_cart")
+    order = db.get(Order, session_row.order_id)
+    payment_output = _payment_session_output(session_row, conversation)
+    # Capture the preview summary before `_payment_session_output` loses access to pending_confirmation.
+    if order:
+        restaurant = db.get(Restaurant, order.restaurant_id)
+        payment_output["restaurant"] = {"id": restaurant.id, "name": restaurant.name} if restaurant else None
+        payment_output["items"] = [
+            {"dish_id": item.dish_id, "name": item.dish_name, "quantity": item.quantity, "subtotal": float(item.subtotal)}
+            for item in order.items
+        ]
+        payment_output["delivery_address"] = order.delivery_address
+    return {"ok": True, "payment_session": payment_output, "order": serialize_order(order) if order else result, "cart": cart}
+
+
+@router.post("/payments/demo/{session_ref}/failure")
+def fail_demo_payment(session_ref: str, request: Request, principal=Depends(genie_principal), db: Session = Depends(get_db)) -> dict:
+    _check_origin(request)
+    user, _token = principal
+    session_row = db.scalar(select(DemoPaymentSession).where(DemoPaymentSession.session_ref == session_ref, DemoPaymentSession.user_id == user.id).with_for_update())
+    if session_row is None:
+        raise HTTPException(404, detail={"code": "PAYMENT_SESSION_NOT_FOUND", "message": "Demo payment session was not found."})
+    if session_row.status == "succeeded":
+        raise HTTPException(409, detail={"code": "PAYMENT_ALREADY_SUCCEEDED", "message": "This demo payment already succeeded."})
+    if session_row.status not in {"expired", "failed", "cancelled"}:
+        session_row.status = "failed"
+        _invalidate_payment_confirmation(db, session_row)
+        db.commit()
+    conversation = db.get(GenieConversation, session_row.conversation_id)
+    return {"ok": True, "payment_session": _payment_session_output(session_row, conversation)}
+
+
+@router.post("/payments/demo/{session_ref}/cancel")
+def cancel_demo_payment(session_ref: str, request: Request, principal=Depends(genie_principal), db: Session = Depends(get_db)) -> dict:
+    _check_origin(request)
+    user, _token = principal
+    session_row = db.scalar(select(DemoPaymentSession).where(DemoPaymentSession.session_ref == session_ref, DemoPaymentSession.user_id == user.id).with_for_update())
+    if session_row is None:
+        raise HTTPException(404, detail={"code": "PAYMENT_SESSION_NOT_FOUND", "message": "Demo payment session was not found."})
+    if session_row.status == "succeeded":
+        raise HTTPException(409, detail={"code": "PAYMENT_ALREADY_SUCCEEDED", "message": "This demo payment already succeeded."})
+    if session_row.status not in {"expired", "failed", "cancelled"}:
+        session_row.status = "cancelled"
+        _invalidate_payment_confirmation(db, session_row)
+        db.commit()
+    conversation = db.get(GenieConversation, session_row.conversation_id)
+    return {"ok": True, "payment_session": _payment_session_output(session_row, conversation)}
 

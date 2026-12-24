@@ -13,7 +13,8 @@ const statusLabel: Record<string, string> = {
 const sequence = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED']
 
 export default function OrderTimeline({ order }: { order: Partial<Order> }) {
-  const events = order.events ?? []
+  const statusHistory = (order as Partial<Order> & { status_history?: { status: string; created_at?: string; details?: string }[] }).status_history
+  const events = order.events ?? statusHistory ?? []
   const current = order.status ?? 'PLACED'
   const cancelled = current === 'CANCELLED'
   const knownStatuses = cancelled

@@ -161,6 +161,23 @@ class CartMutationIdempotency(Base):
     __table_args__ = (UniqueConstraint("user_id", "request_key", name="uq_cart_mutation_user_key"),)
 
 
+class DemoPaymentSession(Base):
+    __tablename__ = "demo_payment_sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_ref: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    conversation_id: Mapped[str] = mapped_column(String(36), ForeignKey("genie_conversations.id", ondelete="CASCADE"), index=True)
+    confirmation_token_hash: Mapped[str] = mapped_column(String(64), index=True)
+    cart_id: Mapped[int] = mapped_column(ForeignKey("carts.id", ondelete="CASCADE"), index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    currency: Mapped[str] = mapped_column(String(3), default="INR")
+    status: Mapped[str] = mapped_column(String(20), default="created", index=True)
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id", ondelete="SET NULL"), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class OrderItem(Base):
     __tablename__ = "order_items"
     id: Mapped[int] = mapped_column(primary_key=True)

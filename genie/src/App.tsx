@@ -17,6 +17,7 @@ import { consumeSseStream } from './stream'
 import OrdersDialog from './OrdersDialog'
 import OrderSuccessDialog from './OrderSuccessDialog'
 import ToolActivity from './ToolActivity'
+import DemoPaymentPage from './DemoPaymentPage'
 import type { Cart, CartLine, Order, PendingOrder, Profile } from './types'
 
 type ChatMessage = { role: 'assistant' | 'user'; text: string; created_at: string; operation_id?: string; interrupted?: boolean }
@@ -64,6 +65,7 @@ export default function App() {
   const [checkoutOpen, setCheckoutOpen] = useState(false)
   const [trackedOrderId, setTrackedOrderId] = useState<number | undefined>()
   const [orderSuccess, setOrderSuccess] = useState<Order | null>(null)
+  const [paymentReference, setPaymentReference] = useState('')
   const [replacementDish, setReplacementDish] = useState<{ dish: MenuDish; restaurant: string } | null>(null)
   const [draft, setDraft] = useState('')
   const [streaming, setStreaming] = useState(false)
@@ -82,7 +84,7 @@ export default function App() {
   const liveBufferRef = useRef('')
   const liveFlushTimerRef = useRef<number | null>(null)
 
-  const navigate = useCallback((path: '/' | '/app' | '/app/orders') => {
+  const navigate = useCallback((path: '/' | '/app' | '/app/orders' | string) => {
     if (window.location.pathname !== path) window.history.pushState({}, '', path)
     setRoute(path)
   }, [])
@@ -92,6 +94,7 @@ export default function App() {
   const syncCart = useCallback((updated: Cart) => {
     setCart(updated)
     setConversation((current) => current?.pending_order ? { ...current, pending_order: null } : current)
+    setCheckoutOpen(false)
   }, [])
 
   useEffect(() => {
@@ -101,7 +104,7 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (route !== '/app' && route !== '/app/orders' && streamActiveRef.current) {
+    if (route !== '/app' && route !== '/app/orders' && !route.startsWith('/app/payment/') && streamActiveRef.current) {
       streamControllerRef.current?.abort(new DOMException('The chat view was closed.', 'AbortError'))
     }
   }, [route])
@@ -111,13 +114,13 @@ export default function App() {
     setConversation(data)
     setCart(data.cart)
     setToolActivity((data.tool_calls ?? []).slice(-8))
-    setCheckoutOpen(Boolean(data.pending_order))
+    setCheckoutOpen(Boolean(data.pending_order && data.cart.items.length))
     setConversations((items) => items.map((item) => item.id === data.id ? data : item))
     return data
   }, [])
 
   useEffect(() => {
-    if (route !== '/app' && route !== '/app/orders') return
+    if (route !== '/app' && route !== '/app/orders' && !route.startsWith('/app/payment/')) return
     const controller = new AbortController()
     void (async () => {
       try {
@@ -128,7 +131,7 @@ export default function App() {
         if (controller.signal.aborted) return
         setConversations(state.conversations)
         setConversation(state.conversations[0] ?? null)
-        setCheckoutOpen(Boolean(state.conversations[0]?.pending_order))
+        setCheckoutOpen(Boolean(state.conversations[0]?.pending_order && state.cart.items.length))
         setToolActivity((state.conversations[0]?.tool_calls ?? []).slice(-8))
         setCart(state.cart)
       } catch {
@@ -330,8 +333,13 @@ export default function App() {
     if (!conversation || confirmBusy) return
     setConfirmBusy(true); setError('')
     try {
-      const result = await apiJson<{ ok: boolean; needs_additional_approval?: boolean; pending_order?: PendingOrder; order?: { order_id: number; status: string; total: number; items: CartLine[]; delivery_address?: string; eta_minutes?: number; created_at?: string; restaurant?: { name?: string } }; cart?: Cart }>(`/api/genie/conversations/${conversation.id}/confirm`, { method: 'POST', body: JSON.stringify({ stage }) }, 100_000)
+      const result = await apiJson<{ ok: boolean; needs_additional_approval?: boolean; pending_order?: PendingOrder; payment_session?: { session_ref: string }; order?: { order_id: number; status: string; total: number; items: CartLine[]; delivery_address?: string; eta_minutes?: number; created_at?: string; restaurant?: { name?: string } }; cart?: Cart }>(`/api/genie/conversations/${conversation.id}/confirm`, { method: 'POST', body: JSON.stringify({ stage }) }, 100_000)
       if (result.needs_additional_approval && result.pending_order) setConversation((current) => current ? { ...current, pending_order: result.pending_order } : current)
+      else if (result.payment_session) {
+        setConversation((current) => current ? { ...current, pending_order: result.pending_order ?? current.pending_order } : current)
+        setCheckoutOpen(false)
+        navigate(`/app/payment/demo/${encodeURIComponent(result.payment_session.session_ref)}`)
+      }
       else {
         setConversation((current) => current ? { ...current, pending_order: null } : current)
         if (result.cart) setCart(result.cart)
@@ -355,7 +363,7 @@ export default function App() {
       }
     } catch (e) { setError(e instanceof Error ? e.message : 'The order could not be placed.') }
     finally { setConfirmBusy(false) }
-  }, [confirmBusy, conversation, refreshConversation])
+  }, [confirmBusy, conversation, navigate, refreshConversation])
 
   if (route === '/') return <LandingPage onStart={() => navigate('/app')} />
 
@@ -387,6 +395,46 @@ export default function App() {
     </section>
   </main>
 
+  if (route.startsWith('/app/payment/demo/')) {
+    const sessionRef = decodeURIComponent(route.slice('/app/payment/demo/'.length))
+    return <DemoPaymentPage
+      sessionRef={sessionRef}
+      onBack={() => navigate('/app')}
+      onSuccess={(orderResult, paymentSession, cartResult) => {
+        setPaymentReference(paymentSession.session_ref)
+        if (cartResult && typeof cartResult === 'object') setCart(cartResult as Cart)
+        const raw = orderResult as {
+          id?: number
+          order_id?: number
+          status?: string
+          total?: number
+          items?: CartLine[]
+          delivery_address?: string
+          eta_minutes?: number
+          created_at?: string
+          restaurant?: { name?: string }
+          events?: { status: string; created_at?: string; details?: string | null }[]
+        }
+        setOrderSuccess({
+          id: raw.id ?? raw.order_id ?? 0,
+          status: raw.status ?? 'PLACED',
+          total: raw.total ?? paymentSession.amount,
+          items: raw.items ?? [],
+          delivery_address: raw.delivery_address ?? paymentSession.delivery_address,
+          eta_minutes: raw.eta_minutes,
+          created_at: raw.created_at ?? new Date().toISOString(),
+          restaurant: raw.restaurant ?? paymentSession.restaurant ?? undefined,
+          events: (raw.events ?? []).map((event) => ({
+            status: event.status,
+            created_at: event.created_at ?? new Date().toISOString(),
+            details: event.details,
+          })),
+        })
+        navigate('/app')
+      }}
+    />
+  }
+
   return <main className="app-shell">
     <ConversationSidebar profile={profile} conversations={conversations} activeId={conversation?.id} busy={streaming} mobileOpen={mobileNavOpen} onCloseMobile={() => setMobileNavOpen(false)} onNew={() => { setMobileNavOpen(false); void newConversation() }} onSelect={(id) => { setMobileNavOpen(false); void selectConversation(id) }} onOrders={openOrders} onPreferences={openPreferences} onSignOut={signOut} />
 
@@ -405,7 +453,7 @@ export default function App() {
     <CartPanel cart={cart} open={cartOpen} busy={cartBusy} error={cartError} previewBusy={previewBusy} pendingReview={Boolean(conversation?.pending_order)} onClose={closeCart} onQuantity={changeCartQuantity} onRemove={removeCartItem} onClear={clearCart} onReviewPending={() => { setCartOpen(false); setCheckoutOpen(true) }} onPreview={openCartPreview} />
     <CheckoutDialog open={checkoutOpen} pending={conversation?.pending_order ?? null} busy={confirmBusy} error={error} onClose={() => setCheckoutOpen(false)} onConfirm={(stage) => void confirmOrder(stage)} />
     {showPreferences && <PreferencesDialog profile={profile} onClose={() => setShowPreferences(false)} onSaved={(saved) => { setProfile(saved); setShowPreferences(false); void apiJson<Cart>('/api/genie/cart').then(setCart).catch(() => undefined) }} />}
-    <OrderSuccessDialog order={orderSuccess} onClose={() => setOrderSuccess(null)} onTrack={viewOrder} />
+    <OrderSuccessDialog order={orderSuccess} paymentReference={paymentReference} onClose={() => { setOrderSuccess(null); setPaymentReference('') }} onTrack={viewOrder} />
     {replacementDish && <RestaurantReplacementDialog currentRestaurant={cart?.restaurant?.name ?? 'your current restaurant'} nextRestaurant={replacementDish.restaurant} busy={cartBusy} onKeep={() => setReplacementDish(null)} onReplace={() => void replaceCartAndAdd()} />}
   </main>
 }

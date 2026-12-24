@@ -60,6 +60,10 @@ export default function OrdersDialog({ open, onClose, initialOrderId }: { open: 
 
   const orderId = selected?.id ?? selected?.order_id
   const canCancel = selected?.status === 'PLACED' || selected?.status === 'ACCEPTED'
+  const itemSubtotal = typeof selected?.item_subtotal === 'number'
+    ? selected.item_subtotal
+    : (selected?.items?.reduce((sum, item) => sum + Number(item.subtotal ?? item.unit_price * item.quantity), 0) ?? 0)
+  const deliveryFee = typeof selected?.delivery_fee === 'number' ? selected.delivery_fee : Math.max(0, Number(selected?.total ?? 0) - itemSubtotal)
   return <>
     <section className="orders-page" aria-labelledby="orders-title">
       <header className="orders-dialog-header"><div><button className="icon-button" aria-label="Back to chat" onClick={onClose}><ArrowLeft size={17} /></button><div><span className="side-label">YOUR ORDER HISTORY</span><h2 id="orders-title">{selected ? `Order #${orderId}` : 'My orders'}</h2></div></div>{selected && <button className="secondary-button" onClick={() => { selectedIdRef.current = undefined; setSelected(null) }}>All orders</button>}</header>
@@ -67,7 +71,7 @@ export default function OrdersDialog({ open, onClose, initialOrderId }: { open: 
       {busy && !orders.length && <div className="orders-loading"><LoaderCircle className="spin" size={18} /> Loading your orders…</div>}
       {selected ? <div className="order-detail-body">
         <div className="order-detail-status"><PackageCheck size={20} /><div><span>Status</span><strong>{statusText(selected.status ?? 'unknown')}</strong></div><button className="secondary-button" onClick={() => void loadOrder(orderId!)} disabled={busy}><RefreshCw size={13} /> Track order</button></div>
-        <section className="order-detail-card"><h3>Order summary</h3>{selected.restaurant?.name && <p><strong>{selected.restaurant.name}</strong></p>}{selected.items?.map((item) => <div className="order-detail-line" key={item.dish_id}><span>{item.quantity} × {item.name}</span><strong>{money(item.subtotal)}</strong></div>)}<div className="order-detail-line"><span>Subtotal</span><strong>{money(selected.item_subtotal)}</strong></div><div className="order-detail-line"><span>Delivery fee</span><strong>{money(selected.delivery_fee)}</strong></div><div className="order-detail-total"><span>Total payable</span><strong>{money(selected.total)}</strong></div></section>
+        <section className="order-detail-card"><h3>Order summary</h3>{selected.restaurant?.name && <p><strong>{selected.restaurant.name}</strong></p>}{selected.items?.map((item) => <div className="order-detail-line" key={item.dish_id}><span>{item.quantity} × {item.name}</span><strong>{money(item.subtotal)}</strong></div>)}<div className="order-detail-line"><span>Subtotal</span><strong>{money(itemSubtotal)}</strong></div><div className="order-detail-line"><span>Delivery fee</span><strong>{money(deliveryFee)}</strong></div><div className="order-detail-total"><span>Total payable</span><strong>{money(selected.total)}</strong></div></section>
         <div className="order-detail-address"><MapPin size={15} /><span>{selected.delivery_address ?? 'Delivery address unavailable'}</span></div>
         {selected.eta_minutes && <p className="order-detail-eta"><Clock3 size={14} /> Estimated delivery: {selected.eta_minutes} minutes</p>}
         <OrderTimeline order={selected} />

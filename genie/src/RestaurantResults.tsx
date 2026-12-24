@@ -69,6 +69,8 @@ export const RestaurantResults = memo(function RestaurantResults({ toolCalls, on
   const [alternativeResult, setAlternativeResult] = useState<AlternativeResult | null>(null)
   const [alternativeRestaurants, setAlternativeRestaurants] = useState<Restaurant[]>([])
   const [chosenMenu, setChosenMenu] = useState<MenuResponse | null>(null)
+  const [alternativeLoadingId, setAlternativeLoadingId] = useState('')
+  const [alternativeError, setAlternativeError] = useState('')
   function toggleCompare(id: string) {
     setSelectedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : current.length < 3 ? [...current, id] : current)
   }
@@ -83,18 +85,26 @@ export const RestaurantResults = memo(function RestaurantResults({ toolCalls, on
     }
   }
   async function chooseAlternative(alternative: SearchAlternative) {
+    if (alternativeLoadingId) return
+    setAlternativeLoadingId(alternative.id)
+    setAlternativeError('')
+    const operationId = crypto.randomUUID()
     try {
       const result = await apiJson<{ has_results: boolean; restaurants: Restaurant[]; alternatives: AlternativeResult }>('/api/genie/alternatives/search', {
         method: 'POST',
         body: JSON.stringify({
           message: 'Find alternatives',
           max_budget: alternative.type === 'TEMPORARY_BUDGET' ? alternative.proposed_value : undefined,
+          operation_id: operationId,
         }),
       })
+      setChosenMenu(null)
       setAlternativeResult(result.alternatives)
       setAlternativeRestaurants(result.restaurants)
     } catch {
-      setAlternativeResult({ has_results: false, explanation: 'Could not evaluate alternatives. Please try again.', protected_constraints: ['diet', 'allergens', 'city'], alternatives: [] })
+      setAlternativeError('Could not run this search. Your saved restrictions are unchanged.')
+    } finally {
+      setAlternativeLoadingId('')
     }
   }
   const latestSearchIndex = toolCalls.map((call) => call.name).lastIndexOf('search_restaurants')
@@ -107,7 +117,7 @@ export const RestaurantResults = memo(function RestaurantResults({ toolCalls, on
         : (Array.isArray(result?.restaurants) ? result.restaurants as Restaurant[] : [])
       if (!restaurants.length) {
         const alternatives = alternativeResult ?? (isRecord(result?.alternatives) ? result.alternatives as unknown as AlternativeResult : null)
-        return <section className="restaurant-results" aria-label="Restaurant recommendations" key={`${call.operation_id ?? call.id ?? call.name}-${index}`}><AlternativeSuggestions result={alternatives} onChoose={chooseAlternative} /></section>
+        return <section className="restaurant-results" aria-label="Restaurant recommendations" key={`${call.operation_id ?? call.id ?? call.name}-${index}`}><AlternativeSuggestions result={alternatives} onChoose={chooseAlternative} loadingId={alternativeLoadingId} error={alternativeError} /></section>
       }
       return <section className="restaurant-results" aria-label="Restaurant recommendations" key={`${call.operation_id ?? call.id ?? call.name}-${index}`}>
         <div className="restaurant-results-heading"><strong>{restaurants.length} restaurant{restaurants.length === 1 ? '' : 's'} to explore</strong><span><MapPin size={12} /> Based on your profile</span></div>
