@@ -1,5 +1,7 @@
+import os
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urljoin
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -15,6 +17,7 @@ class Settings(BaseSettings):
     jwt_audience: str | None = None
     access_token_minutes: int = 1440
     mcp_public_url: str = "http://127.0.0.1:8001/mcp"
+    mcp_service_url: str | None = None
     groq_api_key: str | None = None
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_model: str = "openai/gpt-oss-120b"
@@ -45,6 +48,16 @@ class Settings(BaseSettings):
             return _psycopg_url(self.database_url)
         return _psycopg_url(self.database_url_unpooled or self.database_url)
 
+    @property
+    def resolved_mcp_url(self) -> str:
+        bound = os.environ.get("MCP_SERVICE_URL") or self.mcp_service_url
+        if bound:
+            base = bound.strip().rstrip("/")
+            if base.endswith("/mcp"):
+                return base
+            return urljoin(f"{base}/", "mcp")
+        return self.mcp_public_url
+
     @model_validator(mode="after")
     def validate_deployment_secrets(self) -> "Settings":
         if self.groq_timeout_seconds <= 0 or self.groq_max_retries < 0 or self.groq_max_tokens < 1 or self.groq_max_tokens > 65536 or self.groq_max_tool_iterations < 1:
@@ -53,8 +66,8 @@ class Settings(BaseSettings):
             raise ValueError("JWT_SECRET must contain at least 32 characters in production")
         if self.genie_cookie_samesite.casefold() not in {"lax", "strict", "none"}:
             raise ValueError("GENIE_COOKIE_SAMESITE must be Lax, Strict, or None")
-        if self.app_env.casefold() == "production" and not self.mcp_public_url.casefold().startswith("https://"):
-            raise ValueError("MCP_PUBLIC_URL must use HTTPS in production")
+        if self.app_env.casefold() == "production" and not (self.mcp_service_url or os.environ.get("MCP_SERVICE_URL")) and not self.mcp_public_url.casefold().startswith("https://"):
+            raise ValueError("MCP_PUBLIC_URL must use HTTPS in production when MCP_SERVICE_URL binding is not set")
         return self
 
 

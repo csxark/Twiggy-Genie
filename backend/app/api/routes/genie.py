@@ -201,7 +201,7 @@ async def mcp_client(token: str, *, elicitation_callback=None) -> AsyncIterator[
     headers = {"Authorization": f"Bearer {token}"}
     http_client = httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30, read=90))
     try:
-        transport = streamable_http_client(settings.mcp_public_url, http_client=http_client)
+        transport = streamable_http_client(settings.resolved_mcp_url, http_client=http_client)
         async with Client(transport, elicitation_callback=elicitation_callback) as client:
             yield client
     finally:
