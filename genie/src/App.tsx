@@ -147,15 +147,16 @@ export default function App() {
 
   useEffect(() => {
     if (route !== '/app' && route !== '/app/orders' && !route.startsWith('/app/payment/')) return
-    if (sessionResolved && profile) return
+    if (sessionResolved) return
     const controller = new AbortController()
     void (async () => {
+      let resolvedUser: Profile | null = null
       try {
-        const user = await apiJson<Profile>('/api/genie/auth/me', { signal: controller.signal }, 12_000)
+        resolvedUser = await apiJson<Profile>('/api/genie/auth/me', { signal: controller.signal }, 12_000)
         if (controller.signal.aborted) return
-        setProfile(user)
-        const state = await apiJson<{ conversations: Conversation[]; cart: Cart }>('/api/genie/conversations', { signal: controller.signal }, 45_000)
+        const state = await apiJson<{ conversations: Conversation[]; cart: Cart }>('/api/genie/conversations', { signal: controller.signal }, 25_000)
         if (controller.signal.aborted) return
+        setProfile(resolvedUser)
         setConversations(state.conversations)
         setConversation(state.conversations[0] ?? null)
         setCheckoutOpen(Boolean(state.conversations[0]?.pending_order && state.cart.items.length))
@@ -166,6 +167,7 @@ export default function App() {
         if (reason instanceof ApiRequestError && reason.status === 401) {
           setProfile(null)
         } else {
+          if (resolvedUser) setProfile(resolvedUser)
           setError(reason instanceof Error ? reason.message : 'Could not load your session.')
         }
       } finally {
@@ -173,7 +175,7 @@ export default function App() {
       }
     })()
     return () => controller.abort()
-  }, [route, profile, sessionResolved])
+  }, [route, sessionResolved])
 
   useEffect(() => () => {
     streamControllerRef.current?.abort(new DOMException('The chat view was closed.', 'AbortError'))
