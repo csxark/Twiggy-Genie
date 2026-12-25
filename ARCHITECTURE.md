@@ -1,109 +1,99 @@
-# Twiggy Genie architecture
+# Twiggy Genie Architecture
+
+## System Architecture Diagram
 
 ```mermaid
 flowchart LR
-  User[User] --> UI[Genie React Frontend]
-  UI -->|same-origin HTTP-only cookie| BFF[FastAPI BFF]
-  BFF -->|OpenAI-compatible Chat Completions| Groq[GroqCloud GPT-OSS 120B]
-  Groq -->|function call| BFF
-  BFF -->|Streamable HTTP plus Twiggy JWT| Client[MCP Client]
-  Client --> MCP[Authenticated Twiggy MCP Server]
-  MCP --> Commerce[Commerce Services]
-  Commerce --> DB[(Neon PostgreSQL)]
-  MCP -->|tool result| BFF
-  BFF -->|tool result and next turn| Groq
-  Groq -->|streamed user-facing response| BFF
-  BFF -->|SSE text, tool activity, preview| UI
+  User[Customer Browser] -->|HTTP-only Cookie /api/genie/*| UI[React + TypeScript + Vite]
+  UI -->|Same-origin API & SSE| BFF[FastAPI + Genie BFF]
+  BFF -->|Chat Completions + Tool Schemas| Groq[GroqCloud openai/gpt-oss-120b]
+  Groq -->|Tool Calls| BFF
+  BFF -->|Streamable HTTP + Bearer JWT /mcp| MCP[Streamable HTTP MCP Server]
+  MCP -->|Commerce & Confirmation Services| Services[Backend Commerce & Confirmation]
+  Services -->|SQLAlchemy + psycopg| DB[(Neon PostgreSQL)]
+  BFF -->|Conversations, Cart, Demo Payment, Orders| DB
 ```
 
-## Request and trust boundaries
+## Request, Auth & Trust Boundaries
 
-The browser receives only a Twiggy profile, conversation data, tool activity, cart data, and order preview. Signup/login put the existing Twiggy JWT in an HTTP-only same-site cookie scoped to `/api/genie`. The FastAPI BFF validates that cookie, derives the user from the signed JWT, and forwards the JWT only as the MCP `Authorization: Bearer` header. Browser writes also check their `Origin` against `GENIE_ALLOWED_ORIGINS`; credentialed CORS uses that same explicit allowlist. The frontend never connects directly to Neon.
+- **Browser ↔ BFF**: Authentication uses a signed Twiggy JWT stored in an `HttpOnly`, `SameSite=Lax` (`Secure` in production) cookie (`twiggy_genie_session`) scoped to `/api/genie`. All mutating BFF routes enforce `Origin` validation against `GENIE_ALLOWED_ORIGINS`.
+- **BFF ↔ GroqCloud**: The BFF runs the bounded tool-calling loop (`GROQ_MAX_TOOL_ITERATIONS=8`), passes the 7 non-placement MCP tool schemas, and streams SSE `token`, `tool`, `order_preview`, `error`, and `done` events to the browser. `place_order` is withheld from the model.
+- **BFF ↔ MCP Server**: The BFF forwards the authenticated user's JWT as `Authorization: Bearer <token>` over Streamable HTTP to `/mcp`. The MCP server independently verifies the JWT and resolves the active user from the database on every tool call.
+- **Database Connectivity**: FastAPI and MCP share the same SQLAlchemy models and Neon PostgreSQL database (`DATABASE_URL` pooled for runtime; `DATABASE_URL_UNPOOLED` direct for Alembic migrations). `/health` checks process liveness; `/ready` runs `SELECT 1`.
 
-FastAPI and MCP use one shared SQLAlchemy configuration and the same Neon database. `DATABASE_URL` is pooled for request traffic, while Alembic uses `DATABASE_URL_UNPOOLED` for direct migration connections. `/ready` on each service performs a sanitized `SELECT 1` check; `/health` remains a process check.
-
-The provider adapter and MCP client run in the backend. The model function declarations come from live MCP discovery, with `place_order` withheld from the model. The BFF executes discovered tools using a remote Streamable HTTP MCP client. Tool results are authoritative; catalog descriptions are untrusted data. Cart-add/cancel actions require explicit user intent. BFF request-budget preflight uses actual cart and menu prices through MCP, and preview calls are bound to the saved profile address.
-
-## Chat and tool sequence
+## Checkout, High-Value Approval, Demo Payment & Tracking Flow
 
 ```mermaid
 sequenceDiagram
   actor User
   participant UI as React UI
   participant BFF as FastAPI BFF
-  participant Groq as GroqCloud GPT-OSS Chat Completions
-  participant MCP as Twiggy MCP server
-  participant DB as Shared database
-  User->>UI: Send food request
-  UI->>BFF: POST chat with HTTP-only session cookie
-  BFF->>DB: Resolve current user and conversation
-  BFF->>MCP: Discover tools using user's Twiggy JWT
-  MCP-->>BFF: Tool schemas
-  BFF->>Groq: Stream prompt and MCP-derived function schemas
-  Groq-->>BFF: Text deltas or a function call
-  BFF-->>UI: SSE tokens and readable tool status
-  BFF->>MCP: Call selected tool with user's Twiggy JWT
-  MCP->>DB: Validate and execute commerce operation
-  DB-->>MCP: Persisted result
-  MCP-->>BFF: Structured tool result
-  BFF->>Groq: Function result, then stream final text
-  BFF-->>UI: Assistant text, preview, cart update, completion
-```
+  participant MCP as MCP Server (/mcp)
+  participant DB as Neon PostgreSQL
 
-## Preview and confirmation sequence
+  User->>UI: Click Preview Order
+  UI->>BFF: POST /api/genie/conversations/{id}/preview
+  BFF->>MCP: preview_order(delivery_address)
+  MCP->>DB: Create OrderConfirmation (hashed token, snapshot_hash, expires_at)
+  MCP-->>BFF: Preview + confirmation_id
+  BFF->>DB: Save pending_confirmation on GenieConversation
+  BFF-->>UI: Safe preview (confirmation_id omitted)
 
-```mermaid
-sequenceDiagram
-  actor User
-  participant UI as React UI
-  participant BFF as FastAPI BFF
-  participant MCP as Twiggy MCP server
-  participant DB as Shared database
-  User->>UI: Ask to order
-  UI->>BFF: Chat request
-  BFF->>MCP: add_to_cart and preview_order
-  MCP->>DB: Persist hashed, expiring confirmation bound to cart and price snapshot
-  MCP-->>BFF: Preview plus confirmation ID
-  BFF->>DB: Store server-only pending confirmation in owned conversation
-  BFF-->>UI: Full preview without the confirmation ID
-  User->>UI: Explicitly approve exact preview
-  UI->>BFF: Confirm initial approval
-  alt Total above ₹2,000
-    BFF-->>UI: Request separate additional approval
-    User->>UI: Explicit additional approval
-    UI->>BFF: Confirm additional approval
+  User->>UI: Explicit Approval (stage: initial)
+  UI->>BFF: POST /api/genie/conversations/{id}/confirm
+  alt Total > ₹2,000
+    BFF-->>UI: needs_additional_approval = true
+    User->>UI: Second Explicit Approval (stage: additional)
+    UI->>BFF: POST /api/genie/conversations/{id}/confirm
   end
-  BFF->>MCP: place_order with the persisted confirmation ID
-  MCP-->>BFF: Elicit explicit approval request(s)
-  BFF->>MCP: Respond from separately recorded UI approval(s)
-  MCP->>DB: Consume confirmation and insert order atomically
-  MCP-->>BFF: Order result
-  BFF-->>UI: Order status and refreshed cart
+  BFF->>DB: Create DemoPaymentSession (status=created, bound to confirmation_token_hash & amount)
+  BFF-->>UI: payment_session.session_ref
+
+  User->>UI: Simulate Successful Payment
+  UI->>BFF: POST /api/genie/payments/demo/{session_ref}/success
+  BFF->>DB: Atomic claim (created -> pending)
+  BFF->>MCP: place_order(confirmation_id) + elicitation callbacks
+  MCP->>DB: Verify owner, expiry, snapshot, approvals; consume confirmation; create Order + OrderStatusEvent; clear Cart
+  MCP-->>BFF: Order created
+  BFF->>DB: Mark DemoPaymentSession succeeded + order_id; clear pending_confirmation
+  BFF-->>UI: Order + cleared Cart
+
+  User->>UI: Open My Orders (/app/orders)
+  UI->>BFF: GET /api/genie/orders/{id}
+  BFF->>MCP: track_order(order_id)
+  MCP->>DB: Advance deterministic status stages & return OrderStatusEvent history
+  BFF-->>UI: Order details & timeline
 ```
 
-The UI approval is recorded against the server-side conversation's pending confirmation. The BFF invokes MCP `place_order` only after the user click(s); it responds to the MCP server's elicitation requests only from those recorded approvals. The MCP server still checks owner, expiry, cart snapshot, availability, dietary rules, allergens, price, and one-use consumption.
+## Data Model (SQLAlchemy)
 
-## Persistence
+All persistence models live in [`backend/app/models.py`](backend/app/models.py) and are managed by Alembic migrations through `0008_demo_payment_sessions`:
 
-`GenieConversation` rows are owned by a Twiggy user and persist message history, tool records/results, ordering context, pending confirmation, and provider-neutral Chat Completions history; legacy Gemini interaction IDs are retained only for historical compatibility and are no longer used. Confirmation IDs are returned to neither the browser nor conversation messages; they remain server-side until the MCP placement call. The real shopping cart remains in the existing cart tables and is reloaded through `view_cart`.
+| Model | Table | Key Columns & Purpose | Relationships |
+| --- | --- | --- | --- |
+| `User` | `users` | `id`, `email` (unique), `password_hash`, `is_active`, `created_at` | 1:1 `UserProfile`, 1:1 `Cart`, 1:N `Order` |
+| `UserProfile` | `user_profiles` | `user_id` (PK/FK), `name`, `delivery_address`, `delivery_lat/lng`, `diet`, `allergens` (JSON), `default_budget`, `city` | Belongs to `User` |
+| `Restaurant` | `restaurants` | `id` (PK), `name`, `city`, `cuisine`, `description`, `lat/lng`, `rating`, `open_hours`, `is_open`, `price_band` | 1:N `Dish` |
+| `Dish` | `dishes` | `id` (PK), `restaurant_id` (FK), `name`, `veg_type`, `jain_friendly`, `spice_level`, `allergens` (JSON), `allergens_known`, `price`, `prep_minutes`, `rating` | Belongs to `Restaurant` |
+| `Cart` | `carts` | `id`, `user_id` (unique FK), `created_at`, `updated_at` | Belongs to `User`, 1:N `CartItem` |
+| `CartItem` | `cart_items` | `id`, `cart_id` (FK), `dish_id` (FK), `quantity` (`> 0`, unique `(cart_id, dish_id)`) | Belongs to `Cart` and `Dish` |
+| `Order` | `orders` | `id`, `user_id` (FK), `status`, `restaurant_id` (FK), `item_subtotal`, `delivery_fee`, `total`, `delivery_address`, `eta_minutes`, `prep_minutes`, `travel_minutes`, `created_at` | Belongs to `User`, 1:N `OrderItem`, 1:N `OrderStatusEvent` |
+| `OrderItem` | `order_items` | `id`, `order_id` (FK), `dish_id` (FK), `dish_name`, `unit_price`, `quantity`, `subtotal` | Belongs to `Order` |
+| `OrderStatusEvent` | `order_status_events` | `id`, `order_id` (FK), `status`, `created_at`, `details` | Belongs to `Order` |
+| `OrderConfirmation` | `order_confirmations` | `id`, `token_hash` (unique), `user_id`, `cart_id`, `snapshot_hash`, `total`, `delivery_address`, `expires_at`, `approved_at`, `high_value_approved_at`, `consumed_at`, `invalidated_at` | Bound to `User` and `Cart` |
+| `GenieConversation` | `genie_conversations` | `id` (UUID), `user_id` (FK), `title`, `messages` (JSON), `tool_calls` (JSON), `ordering_context` (JSON), `provider_history` (JSON), `pending_confirmation` (JSON), `created_at`, `updated_at` | Belongs to `User` |
+| `CartMutationIdempotency` | `cart_mutation_idempotency` | `id`, `user_id` (FK), `request_key`, `payload_hash`, `response_json` (JSON), `created_at` (unique `(user_id, request_key)`) | Scoped to `User` |
+| `DemoPaymentSession` | `demo_payment_sessions` | `id`, `session_ref` (unique), `user_id` (FK), `conversation_id` (FK), `confirmation_token_hash`, `cart_id` (FK), `amount`, `currency`, `status`, `order_id` (FK), `expires_at`, `created_at`, `updated_at` | Bound to `User`, `GenieConversation`, `Cart`, optional `Order` |
 
-The current MCP interface has no remove-item, quantity-update, or clear-cart tool. Genie avoids bypassing that boundary with REST calls and reports those edit limitations to the user. Dietary and allergen rules are enforced in commerce services, including cart reads. Dish allergen completeness is tracked independently; unknown metadata fails closed.
+## Engineering Trade-offs
 
-See [SECURITY.md](SECURITY.md) for the threat model, attacker cases, confirmation lifecycle, and adversarial test instructions.
-
-## Run structure
-
-- `genie/`: React, TypeScript, Vite, and Tailwind responsive UI.
-- `backend/app/api/routes/genie.py`: session auth, conversation endpoints, provider-neutral streamed tool loop, MCP client, and explicit order confirmation.
-- `backend/app/models.py` and migrations `0004_genie_conversations` / `0006_groq_provider_history`: durable per-user conversation state.
-- `mcp_server/`: unchanged commerce tool service, reused through Streamable HTTP.
-
-The automated ordering integration uses a scripted deterministic provider response with the real HTTP MCP server and real confirmation flow. Live provider traffic uses `openai/gpt-oss-120b` and requires `GROQ_API_KEY`.
-
-## Recommendation, comparison, alternative, and timeline data
-
-- MCP search results include optional recommendation reasons, scores, and eligible dish counts derived only from filtered catalogue records.
-- Comparison endpoints re-fetch menus and reapply profile restrictions; frontend prices and ratings are never authoritative.
-- Empty-result alternatives are server-structured and identify hard versus temporary search constraints.
-- Tool stream events include operation, start/completion timestamps, duration, status, and sanitized display summaries.
-- Order detail and tracking responses expose persisted `OrderStatusEvent` rows; the frontend renders them in a reusable timeline component.
+- **Why MCP is used**: Separating commerce tools into an authenticated Streamable HTTP MCP server (`/mcp`) enforces a clean protocol boundary where every read/write is authenticated per-call and `place_order` is withheld from the LLM.
+- **Why the BFF exists**: The FastAPI BFF keeps `GROQ_API_KEY` and `confirmation_id` server-side, converts Bearer JWTs into `HttpOnly` same-site cookies for the browser, and manages SSE streaming and deterministic UI endpoints (cart edits, comparisons, alternatives, demo payments).
+- **Why database validation is authoritative**: Catalog descriptions and LLM responses are untrusted. Prices, restaurant open status, city scoping, dietary eligibility, and allergen exclusions are recomputed from PostgreSQL on every cart, comparison, preview, and placement operation.
+- **Why order confirmation IDs are enforced**: `OrderConfirmation` stores a SHA-256 `token_hash`, `snapshot_hash` of the exact cart/price/address, expiration, and single-use `consumed_at`. Any cart mutation invalidates pending confirmations, preventing stale checkouts or price-drift placement. Orders `> ₹2,000` enforce a separate second approval (`high_value_approved_at`) both in the BFF and via MCP elicitation.
+- **Why demo payments are simulated**: `DemoPaymentSession` models realistic payment states (`created`, `pending`, `succeeded`, `failed`, `cancelled`, `expired`), atomic status transitions, ownership checks, and replay idempotency without integrating an external payment processor or charging real money.
+- **Why dietary and allergen checks fail closed**: `Dish.allergens_known` defaults to `False`; if a dish's allergen metadata is unknown or incompatible with the user's `diet`/`allergens`, commerce services reject it rather than assuming safety.
+- **How idempotency protects cart and payment mutations**: `CartMutationIdempotency` deduplicates `POST /api/genie/cart/items` by `(user_id, Idempotency-Key)` and rejects payload mismatches with `409`. `DemoPaymentSession` uses an atomic `UPDATE ... WHERE status = 'created'` claim so concurrent or repeated `/success` calls create at most one `Order`.
+- **Simulated vs externally integrated**:
+  - *Externally integrated*: Neon PostgreSQL (persisted catalog, users, carts, conversations, confirmations, payments, orders) and GroqCloud (`openai/gpt-oss-120b` for NLU and tool selection).
+  - *Simulated*: Internal demo payment gateway (`DemoPaymentSession`) and deterministic time-based order progression (`advance_order` in `backend/app/services/commerce.py`).
