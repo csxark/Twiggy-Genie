@@ -25,7 +25,9 @@ export default function PreferencesDialog({ profile, onClose, onSaved }: { profi
     try {
       const response = await fetch(apiUrl('/api/genie/profile'), { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: form.name || null, city: form.city, diet: form.diet, allergens: form.allergens.split(',').map((item) => item.trim()).filter(Boolean), default_budget: form.budget ? Number(form.budget) : null, delivery_address: form.address || null }) })
       const result = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(result?.error?.message ?? result?.detail?.message ?? 'Could not save your preferences.')
+      const msg = result?.error?.message ?? result?.detail?.message ?? 'Could not save your preferences.'
+      if (response.status === 401) window.dispatchEvent(new CustomEvent('genie:unauthorized', { detail: msg }))
+      if (!response.ok) throw new Error(msg)
       onSaved(result as Profile)
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save your preferences.') }
     finally { setBusy(false) }

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 import uvicorn
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from app.main import app
 from app.models import Cart, DemoPaymentSession, Dish, GenieConversation, Order, OrderConfirmation, User
@@ -75,6 +76,72 @@ def test_demo_payment_failure_cancel_and_ownership(client):
     })
     assert other.status_code == 201
     assert client.get("/api/genie/payments/demo/demo-failure-cancel-test").status_code == 404
+
+
+def test_succeeded_payment_replay_releases_transaction_before_mcp(client, monkeypatch):
+    signup = client.post("/api/genie/auth/signup", json={
+        "email": "payment-replay-lock@example.com",
+        "password": "correct-horse-battery",
+        "city": "Bengaluru",
+    })
+    assert signup.status_code == 201
+    user_id = signup.json()["user"]["user_id"]
+    conversation = client.post("/api/genie/conversations", json={}).json()
+    with app.state.testing_session_factory.begin() as db:
+        cart = db.scalar(select(Cart).where(Cart.user_id == user_id))
+        assert cart is not None
+        order = Order(
+            user_id=user_id,
+            status="PLACED",
+            restaurant_id="R001",
+            item_subtotal=Decimal("100.00"),
+            delivery_fee=Decimal("0.00"),
+            total=Decimal("100.00"),
+            delivery_address="Replay Test Lane",
+            special_instructions=None,
+            eta_minutes=25,
+            prep_minutes=10,
+            travel_minutes=15,
+        )
+        db.add(order)
+        db.flush()
+        order_id = order.id
+        db.add(DemoPaymentSession(
+            session_ref="payment-replay-lock",
+            user_id=user_id,
+            conversation_id=conversation["id"],
+            confirmation_token_hash="a" * 64,
+            cart_id=cart.id,
+            amount=Decimal("100.00"),
+            currency="INR",
+            status="succeeded",
+            order_id=order_id,
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+        ))
+
+    commits = []
+    original_commit = Session.commit
+
+    def tracked_commit(db):
+        original_commit(db)
+        commits.append(db)
+
+    monkeypatch.setattr(Session, "commit", tracked_commit)
+    commit_count_before_replay = len(commits)
+
+    async def fake_mcp_call(_token, name, arguments=None, **kwargs):
+        assert name == "view_cart"
+        assert len(commits) > commit_count_before_replay
+        return {"ok": True, "items": [], "total": 0}
+
+    monkeypatch.setattr(genie_routes, "_mcp_call", fake_mcp_call)
+    replay = client.post("/api/genie/payments/demo/payment-replay-lock/success")
+
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["payment_session"]["status"] == "succeeded"
+    assert replay.json()["order"]["id"] == order_id
+    assert replay.json()["cart"]["items"] == []
+    assert len(client.get("/api/genie/orders").json()["items"]) == 1
 
 
 @pytest.mark.parametrize(("expired", "expected_status"), [(False, "cancelled"), (True, "expired")])

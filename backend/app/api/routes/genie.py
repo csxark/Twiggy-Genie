@@ -1125,8 +1125,11 @@ async def succeed_demo_payment(session_ref: str, request: Request, principal=Dep
         conversation = db.get(GenieConversation, session_row.conversation_id)
         order = db.get(Order, session_row.order_id)
         if order:
+            payment_output = _payment_session_output(session_row, conversation)
+            order_output = serialize_order(order)
+            db.commit()
             cart = await _mcp_call(token, "view_cart")
-            return {"ok": True, "payment_session": _payment_session_output(session_row, conversation), "order": serialize_order(order), "cart": cart}
+            return {"ok": True, "payment_session": payment_output, "order": order_output, "cart": cart}
     if session_row.status not in {"created", "pending"}:
         raise HTTPException(409, detail={"code": "PAYMENT_SESSION_NOT_PAYABLE", "message": f"This demo payment is {session_row.status}."})
     if session_row.status == "pending":

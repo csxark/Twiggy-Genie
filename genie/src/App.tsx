@@ -120,7 +120,29 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    const onUnauthorized = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail
+      setProfile(null)
+      setConversation(null)
+      setConversations([])
+      setCart(null)
+      setCheckoutOpen(false)
+      setOrderSuccess(null)
+      setPaymentReference('')
+      setToolActivity([])
+      setCartError('')
+      setReplacementDish(null)
+      setShowPreferences(false)
+      setSessionResolved(true)
+      if (detail) setError(detail)
+    }
+    window.addEventListener('genie:unauthorized', onUnauthorized)
+    return () => window.removeEventListener('genie:unauthorized', onUnauthorized)
+  }, [])
+
+  useEffect(() => {
     if (route !== '/app' && route !== '/app/orders' && !route.startsWith('/app/payment/')) return
+    if (sessionResolved && profile) return
     const controller = new AbortController()
     void (async () => {
       try {
@@ -134,14 +156,19 @@ export default function App() {
         setCheckoutOpen(Boolean(state.conversations[0]?.pending_order && state.cart.items.length))
         setToolActivity((state.conversations[0]?.tool_calls ?? []).slice(-8))
         setCart(state.cart)
-      } catch {
-        if (!controller.signal.aborted) setProfile(null)
+      } catch (reason) {
+        if (controller.signal.aborted) return
+        if (reason instanceof ApiRequestError && reason.status === 401) {
+          setProfile(null)
+        } else {
+          setError(reason instanceof Error ? reason.message : 'Could not load your session.')
+        }
       } finally {
         if (!controller.signal.aborted) setSessionResolved(true)
       }
     })()
     return () => controller.abort()
-  }, [route])
+  }, [route, profile, sessionResolved])
 
   useEffect(() => () => {
     streamControllerRef.current?.abort(new DOMException('The chat view was closed.', 'AbortError'))
@@ -159,6 +186,7 @@ export default function App() {
       const payload = authMode === 'signup' ? { ...authForm, allergens: authForm.allergens.split(',').map((value) => value.trim()).filter(Boolean), default_budget: authForm.budget ? Number(authForm.budget) : null } : { email: authForm.email, password: authForm.password }
       const result = await apiJson<{ user: Profile }>(`/api/genie/auth/${authMode}`, { method: 'POST', body: JSON.stringify(payload) }, 20_000)
       setProfile(result.user)
+      setCheckoutOpen(false); setOrderSuccess(null); setPaymentReference(''); setCartError(''); setReplacementDish(null); setShowPreferences(false)
       const state = await apiJson<{ conversations: Conversation[]; cart: Cart }>('/api/genie/conversations', {}, 45_000)
       setConversations(state.conversations); setConversation(state.conversations[0] ?? null); setCart(state.cart)
       setToolActivity((state.conversations[0]?.tool_calls ?? []).slice(-8))
@@ -171,11 +199,13 @@ export default function App() {
     if (streamActiveRef.current) return
     await apiJson('/api/genie/auth/logout', { method: 'POST' }).catch(() => undefined)
     setProfile(null); setConversation(null); setConversations([]); setCart(null)
+    setCheckoutOpen(false); setOrderSuccess(null); setPaymentReference(''); setToolActivity([]); setError(''); setCartError(''); setReplacementDish(null); setShowPreferences(false)
     navigate('/')
   }, [navigate])
 
   const newConversation = useCallback(async () => {
     if (streamActiveRef.current) return
+    setError(''); setCartError('')
     try {
       const created = await apiJson<Conversation>('/api/genie/conversations', { method: 'POST' })
       setConversation(created); setConversations((items) => [created, ...items]); setToolActivity([]); setCheckoutOpen(false); setOrderSuccess(null)
@@ -271,7 +301,9 @@ export default function App() {
       if (!response.ok || !response.body) {
         const body = await response.json().catch(() => ({})) as { detail?: { message?: string } | string; error?: { message?: string } }
         const detail = typeof body.detail === 'object' ? body.detail?.message : body.detail
-        throw new Error(detail ?? body.error?.message ?? `Genie could not start this response (${response.status}).`)
+        const msg = detail ?? body.error?.message ?? `Genie could not start this response (${response.status}).`
+        if (response.status === 401) window.dispatchEvent(new CustomEvent('genie:unauthorized', { detail: msg }))
+        throw new Error(msg)
       }
       await consumeSseStream(response.body, (event) => {
         let data: Record<string, unknown>
@@ -399,10 +431,17 @@ export default function App() {
     const sessionRef = decodeURIComponent(route.slice('/app/payment/demo/'.length))
     return <DemoPaymentPage
       sessionRef={sessionRef}
-      onBack={() => navigate('/app')}
+      onBack={() => {
+        setCheckoutOpen(false)
+        if (conversation) void refreshConversation(conversation.id).catch(() => undefined)
+        navigate('/app')
+      }}
       onSuccess={(orderResult, paymentSession, cartResult) => {
         setPaymentReference(paymentSession.session_ref)
+        setCheckoutOpen(false)
+        setConversation((current) => current ? { ...current, pending_order: null } : current)
         if (cartResult && typeof cartResult === 'object') setCart(cartResult as Cart)
+        if (conversation) void refreshConversation(conversation.id).catch(() => undefined)
         const raw = orderResult as {
           id?: number
           order_id?: number
@@ -450,7 +489,7 @@ export default function App() {
       <div className="composer-wrap"><form className="composer" onSubmit={(event) => { event.preventDefault(); void sendMessage(draft) }}><textarea rows={1} value={draft} disabled={streaming} onChange={(e) => setDraft(e.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(draft) } }} placeholder="Tell Genie what you’re craving…" />{streaming ? <button className="send-button stop-button" type="button" onClick={stopGeneration} aria-label="Stop response" title="Stop response"><Square size={15} /></button> : <button className="send-button" type="submit" disabled={!draft.trim()} aria-label="Send message"><ArrowUp size={18} /></button>}</form><div className="composer-foot"><span><ShieldCheck size={13} /> Your profile’s dietary needs stay protected</span><span>Enter to send · Shift + Enter for a new line</span></div></div>
     </section>
 
-    <CartPanel cart={cart} open={cartOpen} busy={cartBusy} error={cartError} previewBusy={previewBusy} pendingReview={Boolean(conversation?.pending_order)} onClose={closeCart} onQuantity={changeCartQuantity} onRemove={removeCartItem} onClear={clearCart} onReviewPending={() => { setCartOpen(false); setCheckoutOpen(true) }} onPreview={openCartPreview} />
+    <CartPanel cart={cart} open={cartOpen} busy={cartBusy} error={cartError} previewBusy={previewBusy} pendingReview={Boolean(conversation?.pending_order && cart?.items?.length)} onClose={closeCart} onQuantity={changeCartQuantity} onRemove={removeCartItem} onClear={clearCart} onReviewPending={() => { setCartOpen(false); setCheckoutOpen(true) }} onPreview={openCartPreview} />
     <CheckoutDialog open={checkoutOpen} pending={conversation?.pending_order ?? null} busy={confirmBusy} error={error} onClose={() => setCheckoutOpen(false)} onConfirm={(stage) => void confirmOrder(stage)} />
     {showPreferences && <PreferencesDialog profile={profile} onClose={() => setShowPreferences(false)} onSaved={(saved) => { setProfile(saved); setShowPreferences(false); void apiJson<Cart>('/api/genie/cart').then(setCart).catch(() => undefined) }} />}
     <OrderSuccessDialog order={orderSuccess} paymentReference={paymentReference} onClose={() => { setOrderSuccess(null); setPaymentReference('') }} onTrack={viewOrder} />

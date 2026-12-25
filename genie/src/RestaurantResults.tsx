@@ -98,6 +98,9 @@ export const RestaurantResults = memo(function RestaurantResults({ toolCalls, on
           operation_id: operationId,
         }),
       })
+      setSelectedIds([])
+      setComparisonItems([])
+      setComparisonOpen(false)
       setChosenMenu(null)
       setAlternativeResult(result.alternatives)
       setAlternativeRestaurants(result.restaurants)
