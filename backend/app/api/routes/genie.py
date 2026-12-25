@@ -728,21 +728,13 @@ async def get_conversation(conversation_id: str, principal=Depends(genie_princip
 
 
 async def _groq_events(user_id: int, token: str, conversation_id: str, message: str, profile: dict, *, operation_id: str, saved_address: str | None, requested_budget: Decimal | None) -> AsyncIterator[str]:
-    deterministic = __import__("os").environ.get("TWIGGY_EVAL_DETERMINISTIC") == "1"
-    if deterministic and settings.app_env.casefold() == "production":
-        yield _sse("error", {"message": "The deterministic provider is disabled in production."})
-        return
-    if not deterministic and not settings.groq_api_key:
+    if not settings.groq_api_key:
         yield _sse("error", {"message": "Genie Groq API key is not configured. Set GROQ_API_KEY on the server."})
         return
     try:
         tools = await _get_tools(token)
         declarations = _openai_tools(tools)
-        if deterministic:
-            from evaluation.provider import DeterministicProvider
-            provider = DeterministicProvider()
-        else:
-            provider = GroqChatProvider()
+        provider = GroqChatProvider()
         with SessionLocal() as db:
             conversation = db.scalar(select(GenieConversation).where(GenieConversation.id == conversation_id, GenieConversation.user_id == user_id))
             if conversation is None:
