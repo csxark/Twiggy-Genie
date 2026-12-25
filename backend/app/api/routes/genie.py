@@ -709,7 +709,11 @@ async def list_conversations(principal=Depends(genie_principal), db: Session = D
         conversations = [created]
     for conversation in conversations:
         _reconcile_pending_checkout(db, user, conversation)
-    cart = await _mcp_call(token, "view_cart")
+    try:
+        cart = await _mcp_call(token, "view_cart")
+    except Exception as exc:
+        logger.warning("Falling back to local cart summary during conversation list (%s)", type(exc).__name__)
+        cart = cart_summary(db, user)
     if db.new or db.dirty:
         db.commit()
     return {"conversations": [_conversation_out(conversation) for conversation in conversations], "cart": cart}
@@ -732,7 +736,11 @@ async def get_conversation(conversation_id: str, principal=Depends(genie_princip
     if conversation is None:
         raise HTTPException(404, detail={"code": "CONVERSATION_NOT_FOUND", "message": "Conversation was not found."})
     _reconcile_pending_checkout(db, user, conversation)
-    cart = await _mcp_call(token, "view_cart")
+    try:
+        cart = await _mcp_call(token, "view_cart")
+    except Exception as exc:
+        logger.warning("Falling back to local cart summary during conversation load (%s)", type(exc).__name__)
+        cart = cart_summary(db, user)
     if db.new or db.dirty:
         db.commit()
     return {**_conversation_out(conversation), "cart": cart}

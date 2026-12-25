@@ -21,7 +21,8 @@
     "mcp_server": {
       "root": "mcp_server",
       "runtime": "python",
-      "entrypoint": "app.main:app"
+      "entrypoint": "app.main:app",
+      "buildCommand": "rm -rf _bundled && mkdir -p _bundled/mcp_server && cp -R ../backend/app _bundled/app && cp -R ./app _bundled/mcp_server/app && cp ./__init__.py _bundled/mcp_server/__init__.py"
     }
   },
   "rewrites": [

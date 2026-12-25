@@ -1,3 +1,5 @@
+import os
+
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -33,7 +35,7 @@ def create_app(instance: MCPServer | None = None):
     mcp_server = instance or create_server()
     return mcp_server.streamable_http_app(
         streamable_http_path="/mcp",
-        stateless_http=False,
+        stateless_http=settings.mcp_stateless_http or bool(os.environ.get("VERCEL")),
         session_idle_timeout=settings.mcp_session_idle_timeout,
         max_sessions=settings.mcp_max_sessions,
         transport_security=TransportSecuritySettings(allowed_hosts=settings.allowed_hosts),
