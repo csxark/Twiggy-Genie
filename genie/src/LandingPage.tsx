@@ -1,60 +1,299 @@
-import { ArrowRight, ChefHat, Check, ChevronDown, Clock3, MapPin, ShieldCheck, Sparkles, Star, Utensils } from 'lucide-react'
+import {
+  ArrowRight, ArrowUpRight, Check, ChevronDown, Clock3, Compass,
+  RotateCw, ShieldCheck, Sparkles, Utensils,
+} from 'lucide-react'
+import { heroDining, cuisineSouth, cuisineNorth, cuisineTable, cuisineBiryani, cuisineHealthy } from './assets/cuisineImages'
+import SpotlightCard from './components/react-bits/SpotlightCard'
+import ShinyText from './components/react-bits/ShinyText'
+import Magnet from './components/react-bits/Magnet'
+import TiltedCard from './components/react-bits/TiltedCard'
+import {
+  ParallaxDepth,
+  ScrollProgressRail,
+  ScrollReveal3D,
+  ScrollRibbon,
+  Tilt3DCard,
+} from './components/dining/ScrollMotion'
 import './landing.css'
 
-const restaurants = [
-  { name: 'Chaat Hub 1', cuisine: 'South Indian', city: 'Bengaluru', rating: '4.7', image: 'photo-1546833999-b9f581a1996d' },
-  { name: 'Dosa Express 2', cuisine: 'South Indian', city: 'Mumbai', rating: '3.7', image: 'photo-1630383249896-424e482df921' },
-  { name: 'Royal Point 3', cuisine: 'Chinese', city: 'Delhi', rating: '4.2', image: 'photo-1563245372-f21724e3856d' },
+// Editorial culinary inspiration photography — clearly distinct from live catalogue records loaded after sign-in.
+const cuisineStories = [
+  { title: 'Crisp South Indian', subtitle: 'Dosai, sambar & fresh coconut chutneys', tag: 'Morning & Tiffin', image: cuisineSouth, alt: 'Crisp Mysore masala dosa with chutneys and sambar on warm ceramic stoneware' },
+  { title: 'Modern North Indian', subtitle: 'Slow-simmered curries, jeera rice & charred naan', tag: 'Dinner Classics', image: cuisineNorth, alt: 'Artisanal paneer butter masala, jeera rice, and blistered naan in terracotta tableware' },
+  { title: 'Asian Bistro Plates', subtitle: 'Hand-folded dumplings & fragrant herb noodles', tag: 'Evening Cravings', image: cuisineTable, alt: 'Steamed and pan-seared dumplings with herb noodle bowl on sunlit oak dining table' },
 ]
 
-const dishes = [
-  { name: 'Mysore Masala Dosa', note: 'Crisp, warm and full of flavour', price: '₹343', image: 'photo-1630383249896-424e482df921' },
-  { name: 'Chettinad Chicken', note: 'A rich, peppery South Indian classic', price: '₹286', image: 'photo-1603894584373-5ac82b2ae398' },
-  { name: 'Rava Upma', note: 'Comfort food for a slower morning', price: '₹286', image: 'photo-1601050690597-df0568f70950' },
+const curatedPlates = [
+  { name: 'Saffron Veg Biryani', note: 'Slow-cooked in a matte clay handi with cool raita', image: cuisineBiryani },
+  { name: 'Artisan Grain Thali', note: 'Roasted tandoori greens, chickpeas & mint drizzle', image: cuisineHealthy },
+  { name: 'Paneer & Jeera Rice', note: 'Balanced warmth for an unhurried dinner', image: cuisineNorth },
 ]
 
-const photo = (id: string, width = 900) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${width}&q=85`
+const steps = [
+  { num: '01', title: 'Tell Genie what you crave', copy: 'A cuisine, a mood, a dietary need, or a strict budget — just ask naturally.' },
+  { num: '02', title: 'Discover food that fits', copy: 'Every suggestion is checked against your saved diet, allergens and city before you see it.' },
+  { num: '03', title: 'Compare menus side by side', copy: 'Weigh prices, ratings and delivery windows with clear evidence for why each place fits.' },
+  { num: '04', title: 'Order with confidence', copy: 'Review the exact total and approve every step before anything is placed.' },
+]
+
+const ribbonItems = [
+  'Dietary safe by default',
+  'Allergen-checked menus',
+  'Budget-aware suggestions',
+  'Side-by-side comparison',
+  'Explicit approval before ordering',
+  'Extra check above ₹2,000',
+]
 
 export default function LandingPage({ onStart }: { onStart: () => void }) {
-  return <main className="landing">
-    <header className="landing-nav">
-      <a className="landing-brand" href="#home" aria-label="Twiggy Genie home"><span className="landing-mark"><ChefHat size={20} /></span><span>twiggy<span>genie</span></span></a>
-      <nav aria-label="Main navigation"><a href="#discover">Discover</a><a href="#how">How it works</a><a href="#trust">Our promise</a></nav>
-      <button className="landing-nav-cta" onClick={onStart}>Start ordering <ArrowRight size={15} /></button>
-    </header>
+  return (
+    <main className="landing">
+      <header className="landing-nav">
+        <a className="landing-brand" href="#home" aria-label="Twiggy Genie home">
+          <span className="landing-mark"><Utensils size={16} /></span>
+          <span>twiggy<span className="landing-brand-italic">genie</span></span>
+        </a>
+        <nav aria-label="Main navigation">
+          <a href="#discover">Discover</a>
+          <a href="#how">How it works</a>
+          <a href="#trust">Our experience</a>
+        </nav>
+        <div className="landing-nav-actions">
+          <button type="button" className="landing-signin" onClick={onStart}>Sign in</button>
+          <button type="button" className="landing-nav-cta" onClick={onStart}>Start ordering <ArrowRight size={14} /></button>
+        </div>
+        <ScrollProgressRail />
+      </header>
 
-    <section className="landing-hero" id="home">
-      <div className="landing-hero-copy">
-        <div className="landing-eyebrow"><span /> YOUR CRAVING, CONSIDERED</div>
-        <h1>A little help<br />finding <em>your kind</em><br />of delicious.</h1>
-        <p>Tell Genie what sounds good. It finds dishes that fit your taste, your budget and the way you like to eat.</p>
-        <div className="landing-actions"><button className="landing-primary" onClick={onStart}>Find my next meal <ArrowRight size={17} /></button><a className="landing-secondary" href="#how">See how it works <ChevronDown size={15} /></a></div>
-        <div className="landing-assurance"><span><ShieldCheck size={15} /> Your preferences come first</span><i /> <span><Clock3 size={15} /> Ready when you are</span></div>
-      </div>
-      <div className="landing-hero-art" aria-label="A colourful bowl of fresh food" role="img">
-        <img src={photo('photo-1546069901-ba9599a7e63c', 1200)} alt="A fresh bowl with greens, grains and vegetables" />
-        <div className="hero-note"><span className="hero-note-icon"><Sparkles size={17} /></span><div><small>A GOOD PLACE TO START</small><strong>Fresh, colourful, all yours.</strong></div></div>
-        <div className="hero-stamp"><span>GOOD FOOD</span><span>GOOD MOOD</span><span>✳</span></div>
-      </div>
-      <div className="landing-scroll">SCROLL TO DISCOVER <span /></div>
-    </section>
+      <section className="landing-hero" id="home">
+        <ScrollReveal3D variant="left" immediate className="landing-hero-copy">
+          <div className="landing-eyebrow">
+            <span className="eyebrow-rule" />
+            <ShinyText
+              text="YOUR PERSONAL DINING CONCIERGE"
+              color="#766f62"
+              shineColor="#d94e28"
+              speed={4.5}
+              delay={1.2}
+            />
+          </div>
+          <h1>Good food<br />deserves a<br /><em>better way.</em></h1>
+          <p>Tell Genie what you’re craving. Discover restaurants and dishes that match your taste, preferences and budget — with calm clarity at every step.</p>
+          <div className="landing-actions">
+            <Magnet padding={40} magnetStrength={4} maxOffset={7}>
+              <button type="button" className="landing-primary" onClick={onStart}>
+                Find something delicious <ArrowRight size={16} />
+              </button>
+            </Magnet>
+            <a className="landing-secondary" href="#how">How it works <ChevronDown size={15} /></a>
+          </div>
+          <div className="landing-assurance">
+            <span><ShieldCheck size={15} /> Dietary &amp; allergen checks built in</span>
+            <i aria-hidden="true" />
+            <span><Clock3 size={15} /> Explicit approval before placing</span>
+          </div>
+        </ScrollReveal3D>
 
-    <section className="landing-discover" id="discover">
-      <div className="section-heading"><div><div className="landing-eyebrow">A FEW GOOD STARTING POINTS</div><h2>Something lovely<br /><em>is on the menu.</em></h2></div><p>Browse a little, or tell Genie exactly what you have in mind. Every recommendation is checked against your saved food preferences once you sign in.</p></div>
-      <div className="restaurant-grid">{restaurants.map((restaurant, index) => <article className="restaurant-card" key={restaurant.name}>
-        <div className="restaurant-photo"><img src={photo(restaurant.image, 720)} alt={`${restaurant.cuisine.split(' · ')[0]} food`} loading="lazy" /><span className="restaurant-number">0{index + 1}</span></div>
-        <div className="restaurant-meta"><div><h3>{restaurant.name}</h3><p>{restaurant.cuisine}</p></div><span className="rating"><Star size={13} fill="currentColor" /> {restaurant.rating}</span></div>
-        <div className="restaurant-foot"><span><MapPin size={13} /> {restaurant.city}</span><span>Menu preview</span></div>
-      </article>)}</div>
-      <div className="popular-row"><div className="popular-intro"><span className="popular-icon"><Utensils size={17} /></span><div><strong>Favourites from the menu</strong><small>A little inspiration for your next order</small></div></div>
-        <div className="dish-strip">{dishes.map((dish) => <article className="dish-card" key={dish.name}><img src={photo(dish.image, 320)} alt={dish.name} loading="lazy" /><div><strong>{dish.name}</strong><small>{dish.note}</small></div><b>{dish.price}</b></article>)}</div>
-      </div>
-    </section>
+        <ParallaxDepth speed={0.14} rotateX={2.5} className="landing-hero-3d">
+          <TiltedCard
+            imageSrc={heroDining}
+            altText="A sunlit modern Indian dining spread with saffron pulao, dal makhani, garlic naan, mini masala dosas, and fresh chutneys"
+            containerHeight="100%"
+            containerWidth="100%"
+            imageHeight="100%"
+            imageWidth="100%"
+            radius="18px"
+            perspective={1200}
+            rotateAmplitude={10}
+            scaleOnHover={1.03}
+            glare={0.45}
+            glareColor="#fff2db"
+            shadow={0.35}
+            parallax={14}
+            floating
+            intro
+            flipOnClick
+            displayOverlayContent
+            overlayDepth={28}
+            showTooltip={false}
+            className="hero-tilted-frame"
+            overlayContent={
+              <div className="hero-overlay-layer">
+                <div className="hero-stamp" aria-hidden="true">
+                  <span>CRAFTED</span>
+                  <span>WITH CARE</span>
+                  <Compass size={14} />
+                </div>
+                <div className="hero-concierge-card">
+                  <span className="hero-concierge-icon"><Sparkles size={16} /></span>
+                  <div>
+                    <small>CONCIERGE NOTE</small>
+                    <strong>“Vegetarian under ₹400, no peanuts.”</strong>
+                    <span>Matched against live city menus &amp; allergens.</span>
+                  </div>
+                </div>
+                <span className="hero-flip-hint"><RotateCw size={11} /> Click to peek</span>
+              </div>
+            }
+            backContent={
+              <div className="hero-card-back">
+                <div className="landing-eyebrow"><span className="eyebrow-rule" /> BEHIND EVERY SUGGESTION</div>
+                <h3>Every plate is verified before it reaches you.</h3>
+                <ul>
+                  <li><Check size={14} /> Filtered by your saved diet &amp; allergens</li>
+                  <li><Check size={14} /> Unknown safety metadata is excluded</li>
+                  <li><Check size={14} /> Live prices &amp; delivery estimates from your city</li>
+                  <li><Check size={14} /> Separate confirmation before placing any order</li>
+                </ul>
+                <span className="hero-flip-hint back"><RotateCw size={11} /> Click to flip back</span>
+              </div>
+            }
+          />
+        </ParallaxDepth>
+      </section>
 
-    <section className="landing-how" id="how"><div className="how-photo"><img src={photo('photo-1512621776951-a57141f2eefd', 1000)} alt="A freshly prepared meal on a table" loading="lazy" /><div className="how-photo-caption"><MapPin size={15} /> Made for your city and your table</div></div><div className="how-copy"><div className="landing-eyebrow">A MORE THOUGHTFUL WAY TO ORDER</div><h2>Good choices,<br /><em>made simple.</em></h2><div className="how-steps"><div><span>01</span><p><strong>Tell Genie what you fancy.</strong><small>A craving, a cuisine, a budget, or just “surprise me.”</small></p></div><div><span>02</span><p><strong>Get a shortlist that fits.</strong><small>Your diet, allergies and spending limit shape every suggestion.</small></p></div><div><span>03</span><p><strong>Review before anything happens.</strong><small>See the real cart, price and delivery estimate. You stay in control.</small></p></div></div><button className="landing-primary" onClick={onStart}>Meet your Genie <ArrowRight size={17} /></button></div></section>
+      <ScrollRibbon items={ribbonItems} />
 
-    <section className="landing-trust" id="trust"><div className="trust-symbol"><ShieldCheck size={25} /></div><div><div className="landing-eyebrow">YOUR FOOD, YOUR CALL</div><h2>Thoughtful by design.</h2><p>Dietary preferences and allergens are checked by the ordering service. Genie can prepare an order preview, but it only places an order after you approve it.</p></div><div className="trust-points"><span><Check size={15} /> Preferences checked</span><span><Check size={15} /> Clear totals before you decide</span><span><Check size={15} /> Your approval comes first</span></div></section>
+      <section className="landing-discover" id="discover">
+        <ScrollReveal3D variant="tilt-up" className="section-heading">
+          <div>
+            <div className="landing-eyebrow"><span className="eyebrow-rule" /> CURATED INSPIRATION</div>
+            <h2>A table worth<br /><em>looking forward to.</em></h2>
+          </div>
+          <p>Sign in to explore live restaurants and real-time menus tailored to your city, diet, allergens and spending limit.</p>
+        </ScrollReveal3D>
 
-    <footer className="landing-footer"><a className="landing-brand" href="#home"><span className="landing-mark"><ChefHat size={18} /></span><span>twiggy<span>genie</span></span></a><span>Good food should feel good.</span><button onClick={onStart}>Start exploring <ArrowRight size={14} /></button></footer>
-  </main>
+        <div className="cuisine-grid">
+          {cuisineStories.map((story, index) => (
+            <ScrollReveal3D key={story.title} variant="tilt-up" delay={index * 110}>
+              <Tilt3DCard maxTilt={5} showGlare={false} className="h-full">
+                <SpotlightCard
+                  theme="light"
+                  spotlightColor="#d94e28"
+                  intensity={0.14}
+                  borderGlow={0.42}
+                  className="cuisine-spotlight"
+                >
+                  <article className="cuisine-card">
+                    <div className="cuisine-photo">
+                      <img src={story.image} alt={story.alt} loading="lazy" decoding="async" width={800} height={600} />
+                      <span className="cuisine-tag">{story.tag}</span>
+                      <span className="cuisine-index">0{index + 1}</span>
+                    </div>
+                    <div className="cuisine-meta">
+                      <div>
+                        <h3>{story.title}</h3>
+                        <p>{story.subtitle}</p>
+                      </div>
+                      <button type="button" className="cuisine-explore" onClick={onStart} aria-label={`Explore ${story.title}`}>
+                        <ArrowUpRight size={16} />
+                      </button>
+                    </div>
+                  </article>
+                </SpotlightCard>
+              </Tilt3DCard>
+            </ScrollReveal3D>
+          ))}
+        </div>
+
+        <ScrollReveal3D variant="scale" delay={120} className="popular-row">
+          <div className="popular-intro">
+            <span className="popular-icon"><Utensils size={16} /></span>
+            <div>
+              <strong>Editorial plate inspiration</strong>
+              <small>Live dishes &amp; pricing appear after sign-in</small>
+            </div>
+          </div>
+          <div className="dish-strip">
+            {curatedPlates.map((plate, idx) => (
+              <ScrollReveal3D key={plate.name} variant="tilt-up" delay={idx * 60}>
+                <Tilt3DCard maxTilt={4}>
+                  <article className="dish-card">
+                    <img src={plate.image} alt={plate.name} loading="lazy" decoding="async" width={120} height={90} />
+                    <div>
+                      <strong>{plate.name}</strong>
+                      <small>{plate.note}</small>
+                    </div>
+                  </article>
+                </Tilt3DCard>
+              </ScrollReveal3D>
+            ))}
+          </div>
+        </ScrollReveal3D>
+      </section>
+
+      <section className="landing-how" id="how">
+        <ParallaxDepth speed={0.18} rotateX={3} rotateZ={-1} className="how-photo-wrap">
+          <ScrollReveal3D variant="left" className="how-photo">
+            <img src={cuisineBiryani} alt="Hyderabadi vegetable biryani in a dark stoneware handi with cucumber raita" loading="lazy" decoding="async" width={900} height={675} />
+            <div className="how-photo-caption"><ShieldCheck size={15} /> Checked against your saved profile every time</div>
+          </ScrollReveal3D>
+        </ParallaxDepth>
+        <div className="how-copy">
+          <ScrollReveal3D variant="right">
+            <div className="landing-eyebrow"><span className="eyebrow-rule" /> HOW GENIE WORKS</div>
+            <h2>Thoughtful choices,<br /><em>effortlessly guided.</em></h2>
+          </ScrollReveal3D>
+          <div className="how-steps">
+            {steps.map((step, idx) => (
+              <ScrollReveal3D key={step.num} variant="right" delay={idx * 90} className="how-step">
+                <span>{step.num}</span>
+                <p>
+                  <strong>{step.title}</strong>
+                  <small>{step.copy}</small>
+                </p>
+              </ScrollReveal3D>
+            ))}
+          </div>
+          <ScrollReveal3D variant="tilt-up" delay={260}>
+            <Magnet padding={34} magnetStrength={4} maxOffset={6}>
+              <button type="button" className="landing-primary" onClick={onStart}>
+                Open your dining concierge <ArrowRight size={16} />
+              </button>
+            </Magnet>
+          </ScrollReveal3D>
+        </div>
+      </section>
+
+      <section className="landing-trust" id="trust">
+        <ScrollReveal3D variant="flip">
+          <SpotlightCard
+            theme="light"
+            spotlightColor="#486b51"
+            intensity={0.14}
+            borderGlow={0.38}
+            className="trust-spotlight"
+          >
+            <div className="trust-inner">
+              <div className="trust-symbol"><ShieldCheck size={24} /></div>
+              <div>
+                <div className="landing-eyebrow"><span className="eyebrow-rule" /> TRUST &amp; INTELLIGENT DISCOVERY</div>
+                <h2>Calm, transparent, and always your call.</h2>
+                <p>Saved dietary preferences and allergen exclusions guide every recommendation and cart check. Genie explains why an option fits, suggests thoughtful alternatives when constraints are tight, and never places an order without your explicit approval.</p>
+              </div>
+              <div className="trust-points">
+                <span><Check size={15} /> Dietary &amp; allergen checks</span>
+                <span><Check size={15} /> Budget-aware alternatives</span>
+                <span><Check size={15} /> Clear totals before approval</span>
+                <span><Check size={15} /> Extra check above ₹2,000</span>
+              </div>
+            </div>
+          </SpotlightCard>
+        </ScrollReveal3D>
+      </section>
+
+      <footer className="landing-footer">
+        <a className="landing-brand" href="#home">
+          <span className="landing-mark"><Utensils size={15} /></span>
+          <span>twiggy<span className="landing-brand-italic">genie</span></span>
+        </a>
+        <div className="landing-footer-links">
+          <a href="#discover">Discover</a>
+          <a href="#how">How it works</a>
+          <a href="#trust">Our experience</a>
+        </div>
+        <button type="button" className="landing-nav-cta" onClick={onStart}>Start ordering <ArrowRight size={13} /></button>
+      </footer>
+    </main>
+  )
 }

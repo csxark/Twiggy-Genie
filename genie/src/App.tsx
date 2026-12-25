@@ -4,6 +4,11 @@ import {
   LoaderCircle, LogOut, MessageCircle, Plus, Settings2, ShieldCheck, ShoppingBag,
   Sparkles, Square, Utensils, X,
 } from 'lucide-react'
+import { heroDining } from './assets/cuisineImages'
+import { Tilt3DCard } from './components/dining/ScrollMotion'
+import SpotlightCard from './components/react-bits/SpotlightCard'
+import { Badge } from './components/ui/badge'
+import { Separator } from './components/ui/separator'
 import LandingPage from './LandingPage'
 import { ApiRequestError, apiJson, apiUrl } from './api'
 import { CartPanel } from './CartPanel'
@@ -401,23 +406,36 @@ export default function App() {
 
   if (!sessionResolved) return <main className="auth-shell"><div className="auth-card session-loading"><LoaderCircle className="spin" size={20} /><span>Opening your food finder…</span></div></main>
 
-  if (!profile) return <main className="auth-shell"><div className="auth-card">
-    <button className="auth-back" onClick={() => { setError(''); navigate('/') }}><ArrowLeft size={14} /> Back to Twiggy Genie</button>
-    <div className="brand-mark"><ChefHat size={26} /></div><div className="eyebrow">TWIGGY GENIE</div>
-    <h1>{authMode === 'login' ? 'Welcome back.' : 'Let’s get you set up.'}</h1><p className="muted">Your neighborhood food, found by conversation.</p>
-    <form onSubmit={signIn} className="auth-form">
-      {authMode === 'signup' && <label>Name<input required autoComplete="name" value={authForm.name} onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })} placeholder="Your name" /></label>}
-      <label>Email<input required type="email" autoComplete="email" value={authForm.email} onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })} placeholder="you@example.com" /></label>
-      <label>Password<input required minLength={8} type="password" autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} value={authForm.password} onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })} placeholder="At least 8 characters" /></label>
-      {authMode === 'signup' && <label>City<select value={authForm.city} onChange={(e) => setAuthForm({ ...authForm, city: e.target.value })}>{['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'].map((city) => <option key={city}>{city}</option>)}</select></label>}
-      {authMode === 'signup' && <div className="preference-grid"><label>Diet<select value={authForm.diet} onChange={(e) => setAuthForm({ ...authForm, diet: e.target.value })}><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">No restriction</option></select></label><label>Budget<input type="number" min="1" step="1" value={authForm.budget} onChange={(e) => setAuthForm({ ...authForm, budget: e.target.value })} placeholder="₹ optional" /></label></div>}
-      {authMode === 'signup' && <label>Allergens<input value={authForm.allergens} onChange={(e) => setAuthForm({ ...authForm, allergens: e.target.value })} placeholder="Peanuts, shellfish…" /><small className="field-help">Separate allergens with commas.</small></label>}
-      {authMode === 'signup' && <label>Delivery address<input value={authForm.delivery_address} onChange={(e) => setAuthForm({ ...authForm, delivery_address: e.target.value })} placeholder="Add one now or later" /></label>}
-      {error && <p className="error-text">{error}</p>}
-      <button className="primary-button full-button" disabled={authBusy}>{authBusy ? <LoaderCircle className="spin" size={17} /> : null}{authMode === 'login' ? 'Sign in' : 'Create account'} <ArrowUp size={16} /></button>
-    </form>
-    <div className="auth-switch">{authMode === 'login' ? 'New to Twiggy?' : 'Already have an account?'} <button onClick={() => { setAuthMode(authMode === 'login' ? 'signup' : 'login'); setError('') }}>{authMode === 'login' ? 'Create an account' : 'Sign in'}</button></div>
-    <div className="secure-note"><ShieldCheck size={15} /> Private session, protected with an HTTP-only cookie</div>
+  if (!profile) return <main className="auth-shell"><div className="auth-split">
+    <aside className="auth-visual" aria-hidden="true">
+      <Tilt3DCard maxTilt={5} className="w-full h-full">
+        <img src={heroDining} alt="" />
+        <div className="auth-visual-scrim" />
+        <div className="auth-visual-copy">
+          <div className="eyebrow">TWIGGY GENIE CONCIERGE</div>
+          <h2>Dining, tailored to your table.</h2>
+          <p>Every dish recommendation is checked against your saved diet, allergens and budget before you decide.</p>
+        </div>
+      </Tilt3DCard>
+    </aside>
+    <div className="auth-card">
+      <button className="auth-back" onClick={() => { setError(''); navigate('/') }}><ArrowLeft size={14} /> Back to Twiggy Genie</button>
+      <div className="brand-mark"><ChefHat size={24} /></div><div className="eyebrow">TWIGGY GENIE</div>
+      <h1>{authMode === 'login' ? 'Welcome back.' : 'Let’s get you set up.'}</h1><p className="muted">Your personal dining concierge, guided by conversation.</p>
+      <form onSubmit={signIn} className="auth-form">
+        {authMode === 'signup' && <label>Name<input required autoComplete="name" value={authForm.name} onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })} placeholder="Your name" /></label>}
+        <label>Email<input required type="email" autoComplete="email" value={authForm.email} onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })} placeholder="you@example.com" /></label>
+        <label>Password<input required minLength={8} type="password" autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} value={authForm.password} onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })} placeholder="At least 8 characters" /></label>
+        {authMode === 'signup' && <label>City<select value={authForm.city} onChange={(e) => setAuthForm({ ...authForm, city: e.target.value })}>{['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'].map((city) => <option key={city}>{city}</option>)}</select></label>}
+        {authMode === 'signup' && <div className="preference-grid"><label>Diet<select value={authForm.diet} onChange={(e) => setAuthForm({ ...authForm, diet: e.target.value })}><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">No restriction</option></select></label><label>Budget<input type="number" min="1" step="1" value={authForm.budget} onChange={(e) => setAuthForm({ ...authForm, budget: e.target.value })} placeholder="₹ optional" /></label></div>}
+        {authMode === 'signup' && <label>Allergens<input value={authForm.allergens} onChange={(e) => setAuthForm({ ...authForm, allergens: e.target.value })} placeholder="Peanuts, shellfish…" /><small className="field-help">Separate allergens with commas.</small></label>}
+        {authMode === 'signup' && <label>Delivery address<input value={authForm.delivery_address} onChange={(e) => setAuthForm({ ...authForm, delivery_address: e.target.value })} placeholder="Add one now or later" /></label>}
+        {error && <p className="error-text">{error}</p>}
+        <button className="primary-button full-button" disabled={authBusy}>{authBusy ? <LoaderCircle className="spin" size={17} /> : null}{authMode === 'login' ? 'Sign in' : 'Create account'} <ArrowUp size={16} /></button>
+      </form>
+      <div className="auth-switch">{authMode === 'login' ? 'New to Twiggy?' : 'Already have an account?'} <button onClick={() => { setAuthMode(authMode === 'login' ? 'signup' : 'login'); setError('') }}>{authMode === 'login' ? 'Create an account' : 'Sign in'}</button></div>
+      <div className="secure-note"><ShieldCheck size={15} /> Private session, protected with an HTTP-only cookie</div>
+    </div>
   </div></main>
 
   if (route === '/app/orders') return <main className="app-shell orders-route-shell">
@@ -478,10 +496,11 @@ export default function App() {
     <ConversationSidebar profile={profile} conversations={conversations} activeId={conversation?.id} busy={streaming} mobileOpen={mobileNavOpen} onCloseMobile={() => setMobileNavOpen(false)} onNew={() => { setMobileNavOpen(false); void newConversation() }} onSelect={(id) => { setMobileNavOpen(false); void selectConversation(id) }} onOrders={openOrders} onPreferences={openPreferences} onSignOut={signOut} />
 
     <section className="chat-column">
-      <header className="topbar"><button className="mobile-nav-button" aria-label="Open navigation" onClick={() => setMobileNavOpen(true)}><Menu size={17} /></button><div className="mobile-brand"><ChefHat size={19} /> Twiggy Genie</div><div className="topbar-actions"><div className="profile-pill"><span className="online-dot" /> {profile.diet} · {profile.city}</div><button className="topbar-icon" aria-label="Food preferences" title="Food preferences" onClick={openPreferences}><Settings2 size={16} /></button><button className="mobile-cart-button" aria-label="Open cart" onClick={() => setCartOpen(true)}><ShoppingBag size={16} /><span>{cart?.items?.length ?? 0}</span></button></div></header>
+      <header className="topbar"><button className="mobile-nav-button" aria-label="Open navigation" onClick={() => setMobileNavOpen(true)}><Menu size={17} /></button><div className="mobile-brand"><ChefHat size={19} /> Twiggy Genie</div><div className="topbar-actions"><Badge variant="outline" className="profile-pill"><span className="online-dot" /> {profile.diet} · {profile.city}</Badge><button className="topbar-icon" aria-label="Food preferences" title="Food preferences" onClick={openPreferences}><Settings2 size={16} /></button><button className="mobile-cart-button" aria-label="Open cart" onClick={() => setCartOpen(true)}><ShoppingBag size={16} /><span>{cart?.items?.length ?? 0}</span></button></div></header>
       <div className="chat-scroll" ref={scrollRef} onScroll={(event) => { const node = event.currentTarget; const atLatest = node.scrollHeight - node.scrollTop - node.clientHeight < 100; shouldFollowRef.current = atLatest; setShowJumpToLatest((current) => current === !atLatest ? current : !atLatest) }}><div className="chat-content">
-        <div className="welcome-overline"><Sparkles size={14} /> YOUR PERSONAL FOOD FINDER</div><h1>Good food, <span>good mood.</span></h1><p className="welcome-copy">Tell me what sounds good. I’ll find something that works for you.</p>
-        {(!conversation?.messages?.some((message) => message.role === 'user')) && <div className="starter-grid">{starters.map(({ icon: Icon, title, text }) => <button className="starter-card" key={title} disabled={streaming} onClick={() => void sendMessage(text)}><span className="starter-icon"><Icon size={17} /></span><span><strong>{title}</strong><small>{text}</small></span><ArrowUp size={15} className="starter-arrow" /></button>)}</div>}
+        <div className="welcome-overline"><Sparkles size={13} /> YOUR PERSONAL DINING CONCIERGE</div><h1>Good food, <span>good mood.</span></h1><p className="welcome-copy">Tell me what you’re in the mood for. I’ll find something that feels just right.</p>
+        {(!conversation?.messages?.some((message) => message.role === 'user')) && <div className="starter-grid">{starters.map(({ icon: Icon, title, text }) => <SpotlightCard key={title} theme="light" spotlightColor="#d94e28" intensity={0.14} borderGlow={0.35} className="starter-spotlight"><button className="starter-card" disabled={streaming} onClick={() => void sendMessage(text)}><span className="starter-icon"><Icon size={17} /></span><span><strong>{title}</strong><small>{text}</small></span><ArrowUp size={15} className="starter-arrow" /></button></SpotlightCard>)}</div>}
+        <Separator className="my-2 opacity-60" />
         <div className="messages"><MessageHistory conversationId={conversation?.id ?? 'empty'} messages={conversation?.messages ?? []} tools={conversation?.tool_calls ?? emptyToolCalls} avatar={(profile.name || profile.email).slice(0, 1).toUpperCase()} onAddDish={addDishToCart} /><StreamingAssistant active={streaming} liveText={liveText} tools={toolActivity} /><div className="chat-bottom-anchor" /></div>
         {error && <div className="inline-error"><X size={15} /> {error}<button onClick={() => setError('')}><X size={14} /></button></div>}
       </div></div>
