@@ -31,7 +31,12 @@ export async function apiJson<T>(path: string, init: RequestInit = {}, timeoutMs
     const message = typeof body.detail === 'object' ? body.detail?.message : body.detail
     const detail = typeof body.detail === 'object' && body.detail !== null ? body.detail as { code?: string; details?: unknown } : undefined
     const resolvedMessage = message ?? body.error?.message ?? `Request failed (${response.status})`
-    if (response.status === 401 && !path.startsWith('/api/genie/auth/login') && !path.startsWith('/api/genie/auth/signup')) {
+    if (
+      response.status === 401 &&
+      !path.startsWith('/api/genie/auth/login') &&
+      !path.startsWith('/api/genie/auth/signup') &&
+      !path.startsWith('/api/genie/auth/me')
+    ) {
       window.dispatchEvent(new CustomEvent('genie:unauthorized', { detail: resolvedMessage }))
     }
     throw new ApiRequestError(resolvedMessage, response.status, detail?.code, detail?.details)

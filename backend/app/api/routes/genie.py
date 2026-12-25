@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 from typing import Any, AsyncIterator, Literal
+from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
 import httpx as httpx2
@@ -154,8 +155,18 @@ def _trim_provider_history(history: list[dict], max_turns: int = 12) -> list[dic
 
 def _check_origin(request: Request) -> None:
     origin = request.headers.get("origin")
-    if origin and origin not in {item.strip() for item in settings.genie_allowed_origins.split(",") if item.strip()}:
-        raise HTTPException(403, detail={"code": "ORIGIN_NOT_ALLOWED", "message": "Request origin is not allowed."})
+    if not origin:
+        return
+    allowed = {item.strip().rstrip("/").casefold() for item in settings.genie_allowed_origins.split(",") if item.strip()}
+    normalized_origin = origin.strip().rstrip("/").casefold()
+    if normalized_origin in allowed:
+        return
+    parsed = urlparse(origin)
+    request_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip().casefold()
+    request_scheme = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip().casefold()
+    if parsed.scheme and parsed.netloc and parsed.scheme.casefold() == request_scheme and parsed.netloc.casefold() == request_host:
+        return
+    raise HTTPException(403, detail={"code": "ORIGIN_NOT_ALLOWED", "message": "Request origin is not allowed."})
 
 
 def _set_auth_cookie(response: Response, token: str) -> None:

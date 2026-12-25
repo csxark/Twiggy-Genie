@@ -20,6 +20,31 @@ from app.services.commerce import add_cart_item
 from app.services.confirmation import create_order_preview
 
 
+def test_origin_check_allows_same_origin_and_blocks_cross_origin(client):
+    same_origin = client.post(
+        "/api/genie/auth/login",
+        json={"email": "missing@example.com", "password": "wrong-password"},
+        headers={
+            "Origin": "https://twiggy-genie-psi-ruddy.vercel.app",
+            "X-Forwarded-Proto": "https",
+            "X-Forwarded-Host": "twiggy-genie-psi-ruddy.vercel.app",
+        },
+    )
+    assert same_origin.status_code == 401
+
+    cross_origin = client.post(
+        "/api/genie/auth/login",
+        json={"email": "missing@example.com", "password": "wrong-password"},
+        headers={
+            "Origin": "https://evil.example",
+            "X-Forwarded-Proto": "https",
+            "X-Forwarded-Host": "twiggy-genie-psi-ruddy.vercel.app",
+        },
+    )
+    assert cross_origin.status_code == 403
+    assert cross_origin.json()["error"]["code"] == "ORIGIN_NOT_ALLOWED"
+
+
 def test_add_request_does_not_authorize_checkout():
     assert genie_routes._explicit_add_requested("Add 2 Jeera Rice from Tadka Express 33 to my cart.")
     assert not genie_routes._explicit_checkout_requested("Add 2 Jeera Rice from Tadka Express 33 to my cart.")
