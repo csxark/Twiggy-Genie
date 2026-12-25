@@ -929,10 +929,12 @@
   .sidebar-brand { padding: 0; }
   .sidebar-brand > span, .new-chat, .sidebar .side-label, .conversation-link span, .sidebar-order-link, .sidebar-account .profile-mini > div:nth-child(2), .sidebar-account .icon-button { display: none; }
   .sidebar-account .profile-mini { background: transparent; border: 0; justify-content: center; }
-  .new-chat { justify-content: center; display: flex; width: 42px; height: 42px; margin: 24px 0 18px; padding: 0; }
+  .new-chat { justify-content: center; display: flex; flex: 0 0 auto; width: 42px; height: 42px; margin: 24px 0 18px; padding: 0; }
   .new-chat span { display: none; }
-  .conversation-list { align-items: center; width: 100%; }
-  .conversation-link { justify-content: center; width: 42px; height: 42px; padding: 0; }
+  .conversation-list { align-items: center; width: 100%; gap: 6px; padding-block: 2px; }
+  .conversation-link { justify-content: center; flex: 0 0 auto; width: 42px; height: 42px; padding: 0; }
+  .conversation-link.active { border: 1px solid #ecc6b8; background: var(--accent-soft); }
+  .conversation-link.active::before { display: none; }
   .cart-column { display: none; }
   .cart-drawer-scrim { display: block; position: fixed; z-index: 15; inset: 0; border: 0; background: rgba(25, 23, 19, 0.48); backdrop-filter: blur(2px); }
   .cart-column.open { position: fixed; z-index: 16; top: 0; right: 0; bottom: 0; display: flex; width: min(390px, 92vw); box-shadow: -20px 0 50px rgba(25, 23, 19, 0.22); }
@@ -970,8 +972,10 @@
   .sidebar.mobile-open .sidebar-account .profile-mini > div:nth-child(2),
   .sidebar.mobile-open .sidebar-account .icon-button { display: flex; }
   .sidebar.mobile-open .new-chat { width: 100%; height: auto; justify-content: flex-start; padding: 11px 13px; margin: 22px 0 18px; }
-  .sidebar.mobile-open .conversation-list { align-items: stretch; }
+  .sidebar.mobile-open .conversation-list { align-items: stretch; gap: 3px; }
   .sidebar.mobile-open .conversation-link { width: 100%; height: auto; justify-content: flex-start; padding: 9px 11px; }
+  .sidebar.mobile-open .conversation-link.active { border: 0; background: var(--bg-card); }
+  .sidebar.mobile-open .conversation-link.active::before { display: block; }
   .sidebar.mobile-open .sidebar-account .profile-mini { background: var(--bg-card); border: 1px solid var(--line-soft); justify-content: flex-start; }
   .chat-content { width: calc(100% - 28px); padding-top: 22px; }
   .chat-content > h1 { font-size: 31px; }

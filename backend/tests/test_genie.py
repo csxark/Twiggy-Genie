@@ -20,6 +20,29 @@ from app.services.commerce import add_cart_item
 from app.services.confirmation import create_order_preview
 
 
+def test_groq_events_handles_mcp_failure_without_unbound_local(monkeypatch):
+    import asyncio
+    monkeypatch.setattr(genie_routes.settings, "groq_api_key", "test-key")
+
+    async def boom(_token):
+        raise RuntimeError("mcp offline")
+
+    monkeypatch.setattr(genie_routes, "_get_tools", boom)
+
+    async def collect():
+        events = []
+        async for chunk in genie_routes._groq_events(
+            1, "tok", "conv-1", "hi", {"city": "Delhi", "diet": "veg", "allergens": [], "default_budget": None},
+            operation_id="op-1", saved_address=None, requested_budget=None,
+        ):
+            events.append(chunk)
+        return events
+
+    events = asyncio.run(collect())
+    assert events[0] == ": connected\n\n"
+    assert any(event.startswith("event: error\n") for event in events)
+
+
 def test_origin_check_allows_same_origin_and_blocks_cross_origin(client):
     same_origin = client.post(
         "/api/genie/auth/login",

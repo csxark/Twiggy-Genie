@@ -210,7 +210,7 @@ def update_genie_profile(payload: ProfilePatch, request: Request, principal=Depe
 @asynccontextmanager
 async def mcp_client(token: str, *, elicitation_callback=None) -> AsyncIterator[Client]:
     headers = {"Authorization": f"Bearer {token}"}
-    http_client = httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30, read=90))
+    http_client = httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30, read=90), follow_redirects=True)
     try:
         transport = streamable_http_client(settings.resolved_mcp_url, http_client=http_client)
         async with Client(transport, elicitation_callback=elicitation_callback) as client:
@@ -747,9 +747,13 @@ async def get_conversation(conversation_id: str, principal=Depends(genie_princip
 
 
 async def _groq_events(user_id: int, token: str, conversation_id: str, message: str, profile: dict, *, operation_id: str, saved_address: str | None, requested_budget: Decimal | None) -> AsyncIterator[str]:
+    cart_mutation_succeeded = False
+    cart_mutation_details: dict[str, Any] | None = None
     if not settings.groq_api_key:
         yield _sse("error", {"message": "Genie Groq API key is not configured. Set GROQ_API_KEY on the server."})
         return
+    # Flush headers immediately so serverless proxies do not buffer or time out waiting for the first byte.
+    yield ": connected\n\n"
     try:
         tools = await _get_tools(token)
         declarations = _openai_tools(tools)
@@ -766,8 +770,6 @@ async def _groq_events(user_id: int, token: str, conversation_id: str, message: 
         if not messages or messages[-1].get("role") != "user" or messages[-1].get("content") != message:
             messages.append({"role": "user", "content": message})
         assistant_text = ""
-        cart_mutation_succeeded = False
-        cart_mutation_details: dict[str, Any] | None = None
         total_usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "cached_tokens": 0}
         usage_seen = False
         seen_tool_call_ids: set[str] = set()
@@ -908,7 +910,7 @@ async def _groq_events(user_id: int, token: str, conversation_id: str, message: 
         logger.error("Groq returned HTTP status %s", exc.status_code)
         yield _sse("error", {"message": "Groq rejected the request. Check the model and provider request configuration."})
     except Exception as exc:
-        logger.error("Genie provider request failed (%s)", type(exc).__name__)
+        logger.exception("Genie provider request failed (%s)", type(exc).__name__)
         if cart_mutation_succeeded:
             yield _sse("error", {"message": f"{_cart_mutation_success_text(cart_mutation_details)} I couldn't generate the conversational response, but your items are saved."})
         else:
@@ -946,7 +948,7 @@ def chat(conversation_id: str, payload: ChatIn, request: Request, principal=Depe
     return StreamingResponse(
         _groq_events(user.id, token, conversation_id, payload.message, profile, operation_id=operation_id, saved_address=stored_profile["delivery_address"], requested_budget=request_budget),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={"Cache-Control": "no-cache, no-transform", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
     )
 
 
