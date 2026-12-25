@@ -485,11 +485,15 @@ async def genie_search_alternatives(payload: AlternativeSearchIn, request: Reque
     _check_origin(request)
     _user, token = principal
     city = payload.city or output_profile(_user)["city"]
-    result = await _mcp_call(token, "search_restaurants", {
-        "city": city,
-        "max_budget": payload.max_budget,
-        "page_size": 10,
-    })
+    try:
+        result = await _mcp_call(token, "search_restaurants", {
+            "city": city,
+            "max_budget": payload.max_budget,
+            "page_size": 10,
+        })
+    except Exception as exc:
+        logger.exception("Genie alternative search failed (%s)", type(exc).__name__)
+        raise HTTPException(502, detail={"code": "MCP_UNAVAILABLE", "message": "The restaurant search service is temporarily unavailable."}) from None
     if result.get("ok") is not True or result.get("_mcp_error"):
         error = result.get("error") or {}
         raise HTTPException(502, detail={"code": error.get("code", "ALTERNATIVE_SEARCH_FAILED"), "message": error.get("message", "Could not evaluate alternatives.")})
@@ -756,6 +760,11 @@ async def _groq_events(user_id: int, token: str, conversation_id: str, message: 
     yield ": connected\n\n"
     try:
         tools = await _get_tools(token)
+    except Exception:
+        logger.exception("MCP tool discovery failed: url=%s", settings.resolved_mcp_url)
+        yield _sse("error", {"message": "Genie could not connect to the Twiggy ordering service (MCP). Please try again."})
+        return
+    try:
         declarations = _openai_tools(tools)
         provider = GroqChatProvider()
         with SessionLocal() as db:

@@ -56,6 +56,15 @@ class Settings(BaseSettings):
             if base.endswith("/mcp"):
                 return base
             return urljoin(f"{base}/", "mcp")
+        public = (self.mcp_public_url or "").strip().rstrip("/")
+        if os.environ.get("VERCEL") and (not public or "127.0.0.1" in public or "localhost" in public):
+            host = (
+                os.environ.get("VERCEL_PROJECT_PRODUCTION_URL")
+                or os.environ.get("VERCEL_URL")
+                or ""
+            ).strip().removeprefix("https://").removeprefix("http://").rstrip("/")
+            if host:
+                return f"https://{host}/mcp"
         return self.mcp_public_url
 
     @model_validator(mode="after")

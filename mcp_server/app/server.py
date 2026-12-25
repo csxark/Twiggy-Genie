@@ -38,7 +38,10 @@ def create_app(instance: MCPServer | None = None):
         stateless_http=settings.mcp_stateless_http or bool(os.environ.get("VERCEL")),
         session_idle_timeout=settings.mcp_session_idle_timeout,
         max_sessions=settings.mcp_max_sessions,
-        transport_security=TransportSecuritySettings(allowed_hosts=settings.allowed_hosts),
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=not bool(os.environ.get("VERCEL")),
+            allowed_hosts=settings.allowed_hosts,
+        ),
     )
 
 
